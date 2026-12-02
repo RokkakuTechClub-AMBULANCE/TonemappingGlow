@@ -139,6 +139,32 @@ cbuffer constant0 : register(b0){
     float radius_core;
     float test;
 };
+
+// 軽量整数ハッシュ
+uint hash_u(uint x){
+    x ^= x >> 16;
+    x *= 0x7feb352dU;
+    x ^= x >> 15;
+    x *= 0x846ca68bU;
+    x ^= x >> 16;
+    return x;
+}
+
+// i番目の線・整数シードsから [0,1) の乱数
+float rand01(uint i, int s){
+    uint h = hash_u(i * 0x9E3779B9U ^ hash_u(asuint(s)));
+    return (float)(h >> 8) * (1.0 / 16777216.0);
+}
+
+// seedが整数間でなめらかに遷移する乱数
+float rand_smooth(uint i, float seed){
+    float s0 = floor(seed);
+    float t  = seed - s0;
+    t = t * t * (3.0 - 2.0 * t);   // smoothstep
+    int si = (int)s0;
+    return lerp(rand01(i, si), rand01(i, si + 1), t);
+}
+
 float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     uint w, h;
     tempbuffer.GetDimensions(w,h);
@@ -156,6 +182,8 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     float angle_rad = radians(angle);
     float angle_plus = (biim > 1) ? radians(angle_All / biim) : 0.0;
     if(radius_cross == 0)return tempbuffer.Sample(sampler0, uv);
+    float random1 = rand_smooth(1, seed);
+    float random2 = rand_smooth(2, seed*2.53);
     uint n = (uint)biim;
     for(uint i = 0; i < n; i++){
         float radius_biim = radius_cross;
@@ -164,6 +192,11 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
                 radius_biim *= max(1 - radCodd, 0);
             }
         }
+
+        // 乱数は0~1の間で変位するのでそこに近い角度のiを短くする方式
+        float r = cos((random1 + (float)(i/biim))*6.28)/ 2 + 0.5;
+        r = r * (cos((random2 + (float)(i/biim)*2)*6.28)/ 2 + 0.5);
+        radius_biim *= 1.0 - saturate(radCrand) * r;
         for(int x = 0; x< radius_biim; x++){
             float2 offset = float2(
                 x * texelSize.x * cos(angle_rad + angle_plus * i),
