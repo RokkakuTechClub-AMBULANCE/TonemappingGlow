@@ -139,7 +139,6 @@ cbuffer constant0 : register(b0){
     float radius_core;
     float test;
 };
-
 // 軽量整数ハッシュ
 uint hash_u(uint x){
     x ^= x >> 16;
