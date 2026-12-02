@@ -8,7 +8,7 @@
 --track@threshold:マスク,0,100,30,0.1
 --track@smoothness:マスクの滑らかさ,0,100,20,0.1
 --track@bias:彩度の影響,-100,100,0,0.1
---group@クロスブラー
+--group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
 --track@biim:光条数,1,16,4,1
 --track@strength:コントラスト,0,10,1,0.01
@@ -19,12 +19,12 @@
 --track@seed:シード値,0,100,0,0.01
 --track@radius_core:中心部分強度,0,20,0,0.1
 --track@test:裾の減衰,1,100,30,0.1
---group@トーンマップ
+--group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
 --track@MappingBlend:トーンマップ1,0,100,10,0.1
 --track@MappingBlend2:トーンマップ2,0,100,10,0.1
---group@光の色
+--group:光の色
 --color@col:光の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
 --track@saturateShift:彩度_時間制御用,-100,100,0,0.1
