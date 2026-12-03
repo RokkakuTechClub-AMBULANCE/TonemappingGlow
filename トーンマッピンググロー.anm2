@@ -504,5 +504,5 @@ elseif mode == 1 then
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.load("framebuffer")
-    obj.pixelshader("ToneMapping","object",{"object","cache:blurred","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
+    obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
 end
