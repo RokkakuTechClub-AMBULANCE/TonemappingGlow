@@ -10,6 +10,8 @@
 --track@bias:彩度の影響,-100,100,0,0.1
 --group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
+--track@trhCross:閾値(マスク比％),0,120,30,0.1
+--track@radius_forC:ぼかし_クロスブラー,0,20,1,0.1
 --track@biim:光条数,1,16,4,1
 --track@strength:コントラスト,0,10,1,0.01
 --track@angle_All:全体角度,0,360,360,0.1
@@ -170,6 +172,7 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     float2 texelSize = float2(1.0/w, 1.0/h);
     float2 uv = pos.xy * texelSize;
     float4 result = float4(0,0,0,0);
+    float4 result_pls = float4(0,0,0,0);
 
     int samples = (int)(radius_cross * 6.0);
     samples = clamp(samples, (int)32, (int)256);
@@ -196,7 +199,10 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         float r = cos((random1 + (float)(i/biim))*6.28)/ 2 + 0.5;
         r = r * (cos((random2 + (float)(i/biim)*2)*6.28)/ 2 + 0.5);
         radius_biim *= 1.0 - saturate(radCrand) * r;
-        for(int x = 0; x< radius_biim; x++){
+        //芯の方では全く加算されず、裾の方を得た時だけに加算される方式のfloat4 result_plsを作りたい
+        //けどとりあえず全加算で作ってみる
+        result += tempbuffer.Sample(sampler0, uv);
+        for(int x = 1; x < radius_biim; x++){
             float2 offset = float2(
                 x * texelSize.x * cos(angle_rad + angle_plus * i),
                 x * sin(angle_rad + angle_plus * i) * texelSize.y
@@ -206,9 +212,10 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
             float dist = abs(float(x))/radius_biim;
             float weight = 1.0 / (dist * dist * test + 1.0) * (1.0 - dist * dist);
             float4 sampleCol = tempbuffer.Sample(sampler0, sampleUV) * weight * inside;
-            result = max(sampleCol, result);
+            result += sampleCol;
         }
     }
+    result.rgb = 1.0 -exp(-result.rgb);
     float4 sampleMax = float4(0,0,0,0);
     if(radius_core > 0){
         for(int x = -radius_core; x < radius_core; x++){
@@ -231,6 +238,24 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
 
     return result;
 }
+]]
+
+--[[pixelshader@Blurs:
+    Texture2D blurred : register(t0);
+    Texture2D clossBlurred : register(t1);
+    SamplerState sampler0 : register(s0);
+    float4 Blurs(float4 pos : SV_Position): SV_Target{
+        uint w, h;
+        blurred.GetDimensions(w,h);
+        float2 texelSize = float2(1.0/w, 1.0/h);
+        float2 uv = pos.xy * texelSize;
+        float4 Blurred = blurred.Sample(sampler0, uv);
+        float4 ClossBlurred = clossBlurred.Sample(sampler0, uv);
+        float3 RGB = Blurred.rgb + ClossBlurred.rgb;
+        float Alp = 1 - (1 - Blurred.a)*(1 - ClossBlurred.a);
+        return float4(RGB, Alp);
+    }
+
 ]]
 
 --合算とそれに伴う色調補正
@@ -383,11 +408,23 @@ h = (h + hueShift) % 360  -- hueShiftを外部パラメータで渡す
 s = s + (saturateShift / 100);
 s = math.max(0, math.min(1, s + saturateShift / 100))
 r, g, b = HSVtoRGB(h, s, v)
+--追加パラメータ
+--とりあえずマスクフィルターを分ける
+--今使ってる設定はこちらと色　現時点で色は1種類だけなので、この時点で色をかけている可能性がある
 
 obj.effect("オフスクリーン描画")
 obj.copybuffer("cache:original","object") --cache:original::元画像
 obj.copybuffer("tempbuffer","cache:original")
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100,threshold / 100,smoothness / 100,gamma,bias,r/255,g/255,b/255},"copy","clip")
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.copybuffer("cache:blurMask","object")
+
+--クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなるけど　…どう実装すればいいんだろ
+--あとはこの時点では色を取らないようにしたい　ブラーのところで色を付けたい
+--local ClossTrh = threshold * (trhCross/100) thresholdからtrhCrossが0の時にはマスク100、100の時にはthresholdの値に線形に変化させたい
+local ClossTrh = 100 - trhCross * (1 - threshold/100)
+obj.copybuffer("object","cache:original")
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, ClossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.copybuffer("cache:clossBlurMask","object")
 
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
 --それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
@@ -401,16 +438,45 @@ if radius<5.0 then
         Radius = Radius * 0.75
     end
 end
+
+local ClossQuality = quality
+local BlurforClossRadius = radius_forC
+if radius_forC<5.0 then
+    ClossQuality = 2.0 * ClossQuality
+    BlurforClossRadius = BlurforClossRadius * 0.75
+    if radius<1.5 then
+        ClossQuality = 2.0 * ClossQuality
+        BlurforClossRadius = BlurforClossRadius * 0.75
+    end
+end
+
+
+obj.copybuffer("object","cache:blurMask")
+
 if mode ~=2 then
+    --ブラー部分
     obj.effect("リサイズ","拡大率",50)
-    obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test},"copy","clamp")
     for i=1, Quality+2 do
         obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2))},"copy","clip")
     end
     obj.effect("リサイズ","拡大率",200)
+    obj.copybuffer("cache:blurred","object") --cache:blurred::閾値処理後のぼかしが終わった後
+
+    --クロスブラー部分
+    obj.copybuffer("object","cache:clossBlurMask")
+    obj.effect("リサイズ","拡大率",50)
+    obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test},"copy","clamp")
+    for i=1, ClossQuality+2 do
+        obj.pixelshader("CauchyBlur","object",{"object"},{BlurforClossRadius, angle + i*(180/(ClossQuality+2))},"copy","clip")
+    end
+    obj.effect("リサイズ","拡大率",200)
+    obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
+
+    --クロスブラーとブラーで足し算
+    obj.pixelshader("Blurs","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
+    obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 end
 
-obj.copybuffer("cache:blurred","object") --cache:blurred::閾値処理後のぼかしが終わった後
 
 if mode == 0 then
     obj.copybuffer("object","cache:original")  --全体の輝度を測定するために元画像を呼び出す
@@ -424,7 +490,7 @@ if mode == 0 then
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.copybuffer("object","cache:original")
-    obj.pixelshader("ToneMapping","object",{"cache:original","cache:blurred","cache:OriginColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
+    obj.pixelshader("ToneMapping","object",{"cache:original","cache:blurResult","cache:OriginColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
 
 elseif mode == 1 then
     obj.load("framebuffer")
