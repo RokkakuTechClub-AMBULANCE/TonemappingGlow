@@ -20,14 +20,14 @@
 --track@radCrand:長さランダム,0,100,0,0.1
 --track@seed:シード値,0,100,0,0.01
 --track@radius_core:中心部分強度,0,20,0,0.1
---track@test:裾の減衰,1,100,30,0.1
+--track@test:裾野の減衰,1,100,30,0.1
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
 --track@MappingBlend:トーンマップ1,0,100,10,0.1
 --track@MappingBlend2:トーンマップ2,0,100,10,0.1
 --group:光の色
---color@col:光の色,0xffffff
+--color@col:根本の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
 --track@saturateShift:彩度_時間制御用,-100,100,0,0.1
 --filter
@@ -107,11 +107,9 @@ float4 CauchyBlur(float4 pos : SV_Position): SV_Target{
 
     float totalW = 0.0;
     if(radius == 0)return tempbuffer.Sample(sampler0, uv);
+    float2 angles = float2(cos(rad), sin(rad));
     for(int i = (-1 * samples); i <= samples; i++){
-        float2 offset = float2(
-            i * texelSize.x * cos(rad), 
-            i * sin(rad) * texelSize.y
-            );
+        float2 offset = i * angles * texelSize;
         float2 sampleUV = uv + offset;
         float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
         float dist = abs(float(i))/radius;
@@ -202,11 +200,9 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         //芯の方では全く加算されず、裾の方を得た時だけに加算される方式のfloat4 result_plsを作りたい
         //けどとりあえず全加算で作ってみる
         result += tempbuffer.Sample(sampler0, uv);
+        float2 angles = float2(cos(angle_rad + angle_plus * i), sin(angle_rad + angle_plus * i));
         for(int x = 1; x < radius_biim; x++){
-            float2 offset = float2(
-                x * texelSize.x * cos(angle_rad + angle_plus * i),
-                x * sin(angle_rad + angle_plus * i) * texelSize.y
-            );
+            float2 offset = x * texelSize * angles;
             float2 sampleUV = uv + offset;
             float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
             float dist = abs(float(x))/radius_biim;
