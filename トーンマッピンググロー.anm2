@@ -1,13 +1,14 @@
 --label:光効果
 --select@mode: モード,レイヤーにグロー効果=0, フレームバッファにレイヤーのグローを合成=1, 閾値検出結果表示=2, 検出後ブラー表示=3
---track@radius:半径,0,50,7.0,0.1
---track@quality:ブラー品質,0,3,0,1
---track@angle:角度,-360,360,0,0.1
---track@exposure:露出_マスク,0,100,25.0,0.1
+--track@exposure:露出_光のみ,0,100,25.0,0.1
 --track@middleGrey:露出_全体,0,100,50.0,0.1
 --track@threshold:マスク,0,100,30,0.1
 --track@smoothness:マスクの滑らかさ,0,100,20,0.1
 --track@bias:彩度の影響,-100,100,0,0.1
+--group:ブラー
+--track@radius:半径,0,50,7.0,0.1
+--track@quality:ブラー品質,0,3,0,1
+--track@angle:角度,-360,360,0,0.1
 --group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
 --track@trhCross:閾値(マスク比％),0,120,30,0.1
@@ -44,23 +45,6 @@ cbuffer constant0 : register(b0){
     float bias;
     float r; float g; float b;
 };
-
-float3 HableCurve(float3 x){
-    const float A = 0.15; // Shoulder Strength
-    const float B = 0.50; // Linear Strength
-    const float C = 0.10; // Linear Angle
-    const float D = 0.20; // Toe Strength
-    const float E = 0.02; // Toe Numerator
-    const float F = 0.30; // Toe Denominator
-    return ((x*(A*x+C*B)+D*E) / (x*(A*x+B)+D*F)) - E/F;
-}
-
-float3 ToneMap(float3 color, float whitePoint){
-    float3 mapped = HableCurve(max(color,0.0));
-    float3 white = HableCurve(float3(whitePoint,whitePoint,whitePoint));
-    return mapped / white;
-}
-
 
 float4 MaskFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
     float4 rgba = tempbuffer.Sample(sampler0,uv);
