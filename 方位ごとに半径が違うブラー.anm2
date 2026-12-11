@@ -1,0 +1,41 @@
+--label:ぼかし
+--track@radius:半径,0,25,1,1
+--filter
+
+--[[pixelshader@CauchyBlur:
+Texture2D tempbuffer : register(t0);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float radius;
+};
+float4 CauchyBlur(float4 pos : SV_Position): SV_Target{
+    uint w,h;
+    tempbuffer.GetDimensions(w,h);
+    float2 texelSize = float2(1.0/w, 1.0/h);
+    float2 uv = pos.xy * texelSize;
+
+    float4 result =  float4(0,0,0,0);
+
+    int samples = (int)(radius * 10.0);
+    samples = clamp(samples, (int)32, (int)256);
+
+    float totalW = 0.0;
+    if(radius == 0)return tempbuffer.Sample(sampler0, uv);
+    for(int i = (-1 * samples); i <= samples; i++){
+        float2 sampleUV = uv + float2(i*texelSize.x,0);
+        float dist = abs(float(i));
+        float weight = 1.0 / (dist * dist + 1.0);
+        result += tempbuffer.Sample(sampler0, sampleUV) * weight;
+        totalW += weight;
+    }
+    result /= totalW;
+    return result;
+
+}
+]]
+obj.copybuffer("tempbuffer","object")--tempbufferに元の映像を退避。
+obj.pixelshader("CauchyBlur","object",{"tempbuffer"},{radius},"copy","mirror");
+if(obj.getinfo("filter")) then
+	obj.draw()
+	obj.copybuffer("object","framebuffer")
+end
