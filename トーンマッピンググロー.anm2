@@ -5,6 +5,7 @@
 --track@threshold:マスク,0,100,30,0.1
 --track@smoothness:マスクの滑らかさ,0,100,20,0.1
 --track@bias:彩度の影響,-100,100,0,0.1
+--check@gammaCorrection:ガンマ補正,0
 --group:ブラー
 --track@radius:半径,0,50,7.0,0.1
 --track@quality:ブラー品質,0,3,0,1
@@ -33,7 +34,42 @@
 --track@saturateShift:彩度_時間制御用,-100,100,0,0.1
 --filter
 
---閾値
+--最初と最後にガンマ補正　オンオフをスイッチの値で切り替え
+--[[pixelshader@gammaFilter:
+Texture2D tempbuffer : register(t0);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float SW;   //1=オン:ガンマ補正入れ　0=オフ:ガンマ補正外し
+};
+
+// sRGB -> linear (decode)
+float3 SrgbToLinear(float3 c)
+{
+    float3 a = abs(c);
+    float3 v = (a <= 0.04045) ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
+    return sign(c) * v;
+}
+
+// linear -> sRGB (encode)
+float3 LinearToSrgb(float3 c)
+{
+    float3 a = abs(c);
+    float3 v = (a <= 0.0031308) ? a * 12.92 : 1.055 * pow(a, 1.0 / 2.4) - 0.055;
+    return sign(c) * v;
+}
+
+float4 gammaFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
+    float4 rgba = tempbuffer.Sample(sampler0,uv);
+    float3 rgb;
+    if(rgba.a > 1e-5)rgb = float3(rgba.rgb / rgba.a);
+    float3 result;
+    if(SW > 0.5)result = LinearToSrgb(rgb);
+    else result = SrgbToLinear(rgb);
+    return float4(result*rgba.a, rgba.a);
+}
+]]
+
+--閾値取得
 --[[pixelshader@MaskFilter:
 Texture2D tempbuffer : register(t0);
 SamplerState sampler0 : register(s0);
@@ -319,7 +355,7 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         float3 tonemapped = ToneMap(exposed, whitePoint, MappingBlend);
         float3 tonemapped2 = ToneMap2(tonemapped,whitePoint, MappingBlend2);
 
-        return float4(tonemapped2, Origin.a);
+        return float4(clamp(tonemapped2, 0.0, 1.0), Origin.a);
     }
 ]]
 -- RGB → HSV
@@ -379,6 +415,31 @@ local function HSVtoRGB(h, s, v)
     return math.floor(r*255), math.floor(g*255), math.floor(b*255)
 end
 
+local function sRGBtoLinear(r, g, b)
+    r = math.abs(r)
+    g = math.abs(g)
+    b = math.abs(b)
+    local vr, vg, vb
+    if(r <= 0.04045) then
+        vr = r/12.92
+    else
+        vr = math.pow((r + 0.055) / 1.055, 2.4)
+    end
+
+    if(g <= 0.04045) then
+        vg = g/12.92
+    else
+        vg = math.pow((g + 0.055) / 1.055, 2.4)
+    end
+
+    if(b <= 0.04045) then
+        vb = b/12.92
+    else
+        vb = math.pow((b + 0.055) / 1.055, 2.4)
+    end
+    return vr, vg, vb
+end
+
 local r, g, b = RGB(col)
 
 --色相変化
@@ -388,11 +449,14 @@ h = (h + hueShift) % 360  -- hueShiftを外部パラメータで渡す
 s = s + (saturateShift / 100);
 s = math.max(0, math.min(1, s + saturateShift / 100))
 r, g, b = HSVtoRGB(h, s, v)
---追加パラメータ
---とりあえずマスクフィルターを分ける
---今使ってる設定はこちらと色　現時点で色は1種類だけなので、この時点で色をかけている可能性がある
+if gammaCorrection > 0.5 then
+    r, g, b = sRGBtoLinear(r, g, b)
+end
 
 obj.effect("オフスクリーン描画")
+if gammaCorrection > 0.5 then
+    obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
+end
 obj.copybuffer("cache:original","object") --cache:original::元画像
 obj.copybuffer("tempbuffer","cache:original")
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
@@ -445,7 +509,7 @@ if mode ~=2 then
     --クロスブラー部分
     obj.copybuffer("object","cache:clossBlurMask")
     obj.effect("リサイズ","拡大率",50)
-    obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test},"copy","clamp")
+    obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test*test},"copy","clamp")
     for i=1, ClossQuality+2 do
         obj.pixelshader("CauchyBlur","object",{"object"},{BlurforClossRadius, angle + i*(180/(ClossQuality+2))},"copy","clip")
     end
@@ -474,6 +538,9 @@ if mode == 0 then
 
 elseif mode == 1 then
     obj.load("framebuffer")
+    if gammaCorrection > 0.5 then
+    obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
+    end
     local w = obj.w;
     local h = obj.h;
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
@@ -485,4 +552,8 @@ elseif mode == 1 then
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.load("framebuffer")
     obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
+end
+
+if gammaCorrection > 0.5 then
+    obj.pixelshader("gammaFilter","object",{"object"},{1},"copy","clip")
 end
