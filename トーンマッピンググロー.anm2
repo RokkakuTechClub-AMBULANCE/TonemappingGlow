@@ -469,8 +469,14 @@ obj.copybuffer("object","cache:original")
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, ClossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.copybuffer("cache:clossBlurMask","object")
 
---角度差光付きコーシーブラー用　こちらも基本マスクを厳しくしている
-
+--角度差光付きコーシーブラー(以下コロナブラー)用　こちらも基本マスクを厳しくしている
+local CoronaTrh = 100 - trhCorona * (1 - threshold/100)
+obj.copybuffer("object","cache:original")
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.copybuffer("cache:coronaBlurMask","object")
+obj.effect("リサイズ","拡大率","10.000","X","10000.000","Y","10.000","ピクセル数でサイズ指定",1)
+obj.pixelshader("FBM","object",{"object"},{seed/10, baseCells, octaves, gain},"copy", "clip")
+obj.copybuffer("cache:FBM","object")
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
 --それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
 local Quality = quality
@@ -517,7 +523,10 @@ if mode ~=2 then
     obj.effect("リサイズ","拡大率",200)
     obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
 
-    --クロスブラーとブラーで合算　近いうちに方位ブラーも合算する
+    --次回作成　コロナブラー部分
+    
+
+    --クロスブラーとブラーで合算　近いうちにコロナブラーも合算する
     obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
     obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 end
