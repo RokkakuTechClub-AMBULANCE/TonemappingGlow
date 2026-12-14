@@ -12,7 +12,7 @@
 --track@angle:角度,-360,360,0,0.1
 --group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
---track@trhCross:閾値(マスク比％),0,120,30,0.1
+--track@trhCross:閾値(マスク比%),0,120,30,0.1
 --track@radius_forC:ぼかし_クロスブラー,0,20,1,0.1
 --track@biim:光条数,1,16,4,1
 --track@strength:コントラスト,0,10,1,0.01
@@ -20,12 +20,24 @@
 --track@gamma:光の急峻さ,0.2,3,2.3,0.01
 --track@radCodd:奇数羽効果,0,100,0,0.1
 --track@radCrand:長さランダム,0,100,0,0.1
---track@seed:シード値,0,100,0,0.01
 --track@radius_core:中心部分強度,0,20,0,0.1
 --track@test:裾野の減衰,1,100,30,0.1
+--group:コロナブラー
+--track@radius_corona:半径_コロナブラー,0,200,1,0.1
+--track@trhCorona:閾値(コロナ比%),0,120,30,0.1
+--track@baseCells:光芒数,1,10,1,1
+--track@octaves:複雑度,1,6,1,1
+--track@gain:細やかさ,0,3,0,0.1
+--track@rotate:回転,0,360,0,0.1
+--track@contrast:極端さ,0,3,0,0.01
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
+--track@seed:シード値,0,100,0,0.01
+--track@rBlur:ブラー成分,0,100,50,0.1
+--track@rCross:クロス比率,0,100,25,0.1
+--track@rCorona:コロナ比率,0,100,25,0.1
+--select@mixMode:合成,加算=0,エネルギー保存=1
 --track@MappingBlend:トーンマップ1,0,100,10,0.1
 --track@MappingBlend2:トーンマップ2,0,100,10,0.1
 --group:光の色
@@ -449,13 +461,15 @@ obj.copybuffer("tempbuffer","cache:original")
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.copybuffer("cache:blurMask","object")
 
---クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなるけど　…どう実装すればいいんだろ
+--クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなる
 --あとはこの時点では色を取らないようにしたい　ブラーのところで色を付けたい
 --local ClossTrh = threshold * (trhCross/100) thresholdからtrhCrossが0の時にはマスク100、100の時にはthresholdの値に線形に変化させたい
 local ClossTrh = 100 - trhCross * (1 - threshold/100)
 obj.copybuffer("object","cache:original")
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, ClossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.copybuffer("cache:clossBlurMask","object")
+
+--角度差光付きコーシーブラー用　こちらも基本マスクを厳しくしている
 
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
 --それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
@@ -503,7 +517,7 @@ if mode ~=2 then
     obj.effect("リサイズ","拡大率",200)
     obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
 
-    --クロスブラーとブラーで足し算
+    --クロスブラーとブラーで合算　近いうちに方位ブラーも合算する
     obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
     obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 end
