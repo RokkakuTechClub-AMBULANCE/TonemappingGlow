@@ -256,11 +256,11 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
 }
 ]]
 
---[[pixelshader@Blurs:
+--[[pixelshader@BlursMix:
     Texture2D blurred : register(t0);
     Texture2D clossBlurred : register(t1);
     SamplerState sampler0 : register(s0);
-    float4 Blurs(float4 pos : SV_Position): SV_Target{
+    float4 BlursMix(float4 pos : SV_Position): SV_Target{
         uint w, h;
         blurred.GetDimensions(w,h);
         float2 texelSize = float2(1.0/w, 1.0/h);
@@ -504,7 +504,7 @@ if mode ~=2 then
     obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
 
     --クロスブラーとブラーで足し算
-    obj.pixelshader("Blurs","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
+    obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
     obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 end
 
