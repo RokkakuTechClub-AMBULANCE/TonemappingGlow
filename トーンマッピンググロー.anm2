@@ -268,9 +268,137 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
 }
 ]]
 
+--[[pixelshader@FBM:
+    Texture2D tempbuffer : register(t0);
+    SamplerState sampler0 : register(s0);
+    cbuffer constant0 : register(b0){
+        float seed;
+        float baseCells;
+        float octaves;
+        float gain;
+    };
+    static const float INV_2PI = 0.15915494309;
+
+    // 軽量整数ハッシュ（前回と同じ）
+    uint hash_u(uint x){
+        x ^= x >> 16;
+        x *= 0x7feb352dU;
+        x ^= x >> 15;
+        x *= 0x846ca68bU;
+        x ^= x >> 16;
+        return x;
+    }
+
+    // 2つの整数キーから [0,1)
+    float hash01(uint a, uint b){
+        uint h = hash_u(a * 0x9E3779B9U ^ hash_u(b));
+        return (float)(h >> 8) * (1.0 / 16777216.0);
+    }
+
+    // 一周で繋がる1Dバリューノイズ
+    //   t     : 角度 [0,1]（0 と 1 が同じ向き）
+    //   cells : 一周あたりの山の数（整数でないと継ぎ目ができる）
+    float periodic_value_noise(float t, uint cells, uint key){
+        float x  = t * cells;                 // [0, cells]
+        float x0 = floor(x);
+        float f  = x - x0;                    // [0,1)
+        f = f * f * (3.0 - 2.0 * f);          // smoothstep
+        uint c0 = (uint)x0 % cells;           // [0, cells)
+        uint c1 = (c0 + 1) % cells;           // 最後のセルの次は 0 に戻る → 一周で繋がる
+        return lerp(hash01(c0, key), hash01(c1, key), f);   // [0,1)
+    }
+
+    // 位置tに対する角度FBM。戻り値 [0,1)
+    //   seed      : 整数シード
+    //   baseCells : 一番粗いオクターブの、一周あたりの山の数（細かさ）
+    //   octaves   : 重ねる回数
+    //   gain      : オクターブごとの振幅の減衰（0.5 が標準）
+    //   rotate    : 今回は廃止
+    float angle_fbm(float t, int seed, uint baseCells, int octaves, float gain){
+        uint seedKey = hash_u(asuint(seed));
+
+        float sum = 0.0, amp = 1.0, norm = 0.0;
+        uint cells = max(baseCells, 1u);
+        [loop]
+        for(int o = 0; o < octaves; o++){
+            uint key = seedKey ^ hash_u((uint)o * 0x85EBCA6BU + 0x632BE5ABU);  // オクターブごとに別の乱数列
+            sum  += periodic_value_noise(t, cells, key) * amp;
+            norm += amp;
+            amp  *= gain;
+            cells *= 2;              // 2倍の整数なので周期性は保たれる
+        }
+        return sum / norm;           // [0,1)
+    }
+
+    // シードを小数で渡して、整数間でなめらかに変化させたい場合（計算量は2倍）
+    float angle_fbm_smooth(float t, float seed, uint baseCells, int octaves, float gain){
+        float s0 = floor(seed);
+        float f  = seed - s0;
+        int si = (int)s0;
+        return lerp(angle_fbm(t, si,     baseCells, octaves, gain),
+                    angle_fbm(t, si + 1, baseCells, octaves, gain), f);
+    }
+    float4 FBM(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
+        float n = angle_fbm_smooth(uv.x, seed, baseCells, octaves, gain);
+        return float4(n,n,n,1);
+    }
+]]
+
+--[[pixelshader@CauchyFBMBlur:
+Texture2D tempbuffer : register(t0);
+Texture2D FBM : register(t1);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float radius;
+    float rotate;
+    float contrast;
+};
+static const float INV_2PI = 0.15915494309;
+
+float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
+    uint w,h;
+    tempbuffer.GetDimensions(w,h);
+    float2 texelSize = float2(1.0/w, 1.0/h);
+    float2 uv = pos.xy * texelSize;
+
+    float4 result =  float4(0,0,0,0);
+
+    int samples = (int)(radius * 6.0);
+    samples = clamp(samples, (int)32, (int)256);
+
+
+    float totalW = 0.0;
+    if(radius == 0.0)return tempbuffer.Sample(sampler0, uv);
+    for(int i = (-1 * samples); i <= samples; i++){
+        for(int k = (-1 * samples); k <= samples; k++){
+            float2 offset = float2(i * texelSize.x, k * texelSize.y);
+            float2 sampleUV = uv + offset;
+            float t = 0;
+            float str = 1.0;
+            if(i != 0 || k != 0){
+                t = frac(atan2((float)k, (float)i) * INV_2PI + 0.5 + rotate);   //これで0~1
+                float n = FBM.Sample(sampler0, float2(t,0)).r;
+                str = saturate((n - 0.5) * contrast + 0.5);             // FBMは0.5付近に寄るのでコントラストで広げる
+            }
+            float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
+            float dist = abs(length(float2(i, k)))/radius;
+            float weight = pow((dist * dist + 1.0), -1.5) * inside * str;
+            result += tempbuffer.Sample(sampler0, sampleUV) * weight;
+            totalW += weight;
+        }
+
+    }
+    result /= totalW;
+    result.a = saturate(result.a);
+    return result;
+
+}
+]]
+
 --[[pixelshader@BlursMix:
     Texture2D blurred : register(t0);
     Texture2D clossBlurred : register(t1);
+    Texture2D coronaBlurred : register(t2);
     SamplerState sampler0 : register(s0);
     float4 BlursMix(float4 pos : SV_Position): SV_Target{
         uint w, h;
@@ -279,8 +407,9 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         float2 uv = pos.xy * texelSize;
         float4 Blurred = blurred.Sample(sampler0, uv);
         float4 ClossBlurred = clossBlurred.Sample(sampler0, uv);
-        float3 RGB = Blurred.rgb + ClossBlurred.rgb;
-        float Alp = 1 - (1 - Blurred.a)*(1 - ClossBlurred.a);
+        float4 CoronaBlurred = coronaBlurred.Sample(sampler0, uv);
+        float3 RGB = Blurred.rgb + ClossBlurred.rgb + CoronaBlurred.rgb;
+        float Alp = 1 - (1 - Blurred.a)*(1 - ClossBlurred.a)*(1 - CoronaBlurred.a);
         return float4(RGB, Alp);
     }
 
@@ -477,6 +606,7 @@ obj.copybuffer("cache:coronaBlurMask","object")
 obj.effect("リサイズ","拡大率","10.000","X","10000.000","Y","10.000","ピクセル数でサイズ指定",1)
 obj.pixelshader("FBM","object",{"object"},{seed/10, baseCells, octaves, gain},"copy", "clip")
 obj.copybuffer("cache:FBM","object")
+
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
 --それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
 local Quality = quality
@@ -523,11 +653,32 @@ if mode ~=2 then
     obj.effect("リサイズ","拡大率",200)
     obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
 
-    --次回作成　コロナブラー部分
-    
+    --コロナブラー部分
+    obj.copybuffer("object","cache:coronaBlurMask")
+    obj.effect("リサイズ","拡大率")
+    local Radius = radius_corona
+    if radius_corona > 128 then
+        obj.effect("リサイズ","拡大率",6.25)
+        Radius = radius_corona / 16
+    elseif radius_corona > 16 then
+        obj.effect("リサイズ","拡大率",12.5)
+        Radius = radius_corona / 8
+    elseif radius_corona > 1 then
+        obj.effect("リサイズ","拡大率",20)
+        Radius = radius_corona / 5
+    end
+    obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast},"copy","clip");
+    if radius_corona > 128 then
+        obj.effect("リサイズ","拡大率",1600)
+    elseif radius_corona > 16 then
+        obj.effect("リサイズ","拡大率",800)
+    elseif radius_corona > 1 then
+        obj.effect("リサイズ","拡大率",500)
+    end
+    obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
 
     --クロスブラーとブラーで合算　近いうちにコロナブラーも合算する
-    obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred"},{},"copy","clip")
+    obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred", "cache:Coronablurred"},{},"copy","clip")
     obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 end
 
