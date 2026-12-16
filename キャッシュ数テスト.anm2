@@ -1,0 +1,46 @@
+--[[pixelshader@MixQ:
+    Texture2D A : register(t0);
+    Texture2D B : register(t1);
+    Texture2D C : register(t2);
+    Texture2D D : register(t3);
+    Texture2D E : register(t4);
+    Texture2D F : register(t5);
+    SamplerState sampler0 : register(s0);
+    float4 MixQ(float4 pos : SV_Position): SV_Target{
+        uint w, h;
+        return float4(1,0,1,1);
+    }
+
+]]
+obj.copybuffer("cache:A","object")
+obj.copybuffer("cache:B","object")
+obj.copybuffer("cache:C","object")
+obj.copybuffer("cache:D","object")
+obj.copybuffer("cache:E","object")
+
+obj.copybuffer("cache:F","object")
+obj.copybuffer("cache:G","object")
+--obj.copybuffer("tempbuffer","object")
+--tempbufferも実はダメ
+--obj.copybuffer("cache:H","object")
+--obj.copybuffer("cache:I","object")
+--obj.copybuffer("cache:J","object")
+
+--obj.copybuffer("cache:K","object")
+--obj.copybuffer("cache:L","object")
+obj.pixelshader("MixQ","cache:A",{"cache:A","cache:B","cache:C","cache:D","cache:E","cache:F"},{},"copy","clip")
+
+obj.copybuffer("object","cache:A")
+obj.copybuffer("object","cache:B")
+obj.copybuffer("object","cache:C")
+obj.copybuffer("object","cache:D")
+obj.copybuffer("object","cache:E")
+
+obj.copybuffer("object","cache:F")
+obj.copybuffer("object","cache:G")
+--obj.copybuffer("object","cache:H")
+--obj.copybuffer("object","cache:I")
+--obj.copybuffer("object","cache:J")
+
+--obj.copybuffer("object","cache:K")
+--obj.copybuffer("object","cache:L")
