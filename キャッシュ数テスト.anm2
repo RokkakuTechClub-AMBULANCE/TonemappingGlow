@@ -12,14 +12,41 @@
     }
 
 ]]
-obj.copybuffer("cache:A","object")
-obj.copybuffer("cache:B","object")
-obj.copybuffer("cache:C","object")
-obj.copybuffer("cache:D","object")
-obj.copybuffer("cache:E","object")
+--[[pixelshader@Color:
+    Texture2D one : register(t0);
+    SamplerState sampler0 : register(s0);
+    cbuffer constant0 : register(b0){
+        float r;
+        float g;
+        float b;
+    };
+    float4 Color(float4 pos : SV_Position): SV_Target{
+        uint w, h;
+        return float4(r,g,b,1);
+    }
 
+]]
+obj.pixelshader("Color","object",{"object"},{0,0,0},"copy","clip")
+obj.copybuffer("cache:A","object")
+obj.pixelshader("Color","object",{"object"},{0.2,0.2,0.2},"copy","clip")
+obj.copybuffer("cache:B","object")
+obj.pixelshader("Color","object",{"object"},{0.4,0.4,0.4},"copy","clip")
+obj.copybuffer("cache:C","object")
+obj.pixelshader("Color","object",{"object"},{0.6,0.6,0.6},"copy","clip")
+obj.copybuffer("cache:D","object")
+obj.pixelshader("Color","object",{"object"},{0.8,0.8,0.8},"copy","clip")
+obj.copybuffer("cache:E","object")
+obj.pixelshader("Color","object",{"object"},{1.0,1.0,1.0},"copy","clip")
 obj.copybuffer("cache:F","object")
-obj.copybuffer("cache:G","object")
+obj.pixelshader("Color","object",{"object"},{1.0,0.0,0.0},"copy","clip")
+obj.copybuffer("cache:G","object")  --カンスト?
+obj.pixelshader("Color","cache:A",{"object"},{1.0,0.0,0.2},"copy","clip")
+obj.pixelshader("Color","object",{"object"},{1.0,0.2,0.0},"copy","clip")
+obj.copybuffer("cache:H","object")  --ここで捨てられる　はず
+obj.copybuffer("object","cache:A")
+obj.pixelshader("Color","cache:B",{"object"},{1.0,0.0,0.4},"copy","clip") --ここでエラーが出た
+obj.copybuffer("object","cache:B")
+--[[
 --obj.copybuffer("tempbuffer","object")
 --tempbufferも実はダメ
 --obj.copybuffer("cache:H","object")
@@ -28,7 +55,6 @@ obj.copybuffer("cache:G","object")
 
 --obj.copybuffer("cache:K","object")
 --obj.copybuffer("cache:L","object")
-obj.pixelshader("MixQ","cache:A",{"cache:A","cache:B","cache:C","cache:D","cache:E","cache:F"},{},"copy","clip")
 
 obj.copybuffer("object","cache:A")
 obj.copybuffer("object","cache:B")
@@ -44,3 +70,4 @@ obj.copybuffer("object","cache:G")
 
 --obj.copybuffer("object","cache:K")
 --obj.copybuffer("object","cache:L")
+]]
