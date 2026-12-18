@@ -6,6 +6,12 @@
 --track@smoothness:マスクの滑らかさ,0,100,20,0.1
 --track@bias:彩度の影響,-100,100,0,0.1
 --check@gammaCorrection:ガンマ補正,0
+--track@gamma:光の急峻さ,0.2,3,2.3,0.01
+--track@noiseSize:ノイズ粒サイズ,1,3;
+--track@noiseValue:ノイズ,0,100,0,0.1;
+--track@noiseSpeed:ノイズ速度,0,10,0,0.1;
+--track@seed:シード値,0,100,0,0.01
+--track@aspect:縦長<->横長,-5,5,0,0.01
 --group:ブラー
 --track@radius:半径,0,50,7.0,0.1
 --track@quality:ブラー品質,0,3,0,1
@@ -17,7 +23,6 @@
 --track@biim:光条数,1,16,4,1
 --track@strength:コントラスト,0,10,1,0.01
 --track@angle_All:全体角度,0,360,360,0.1
---track@gamma:光の急峻さ,0.2,3,2.3,0.01
 --track@radCodd:奇数羽効果,0,100,0,0.1
 --track@radCrand:長さランダム,0,100,0,0.1
 --track@radius_core:中心部分強度,0,20,0,0.1
@@ -25,19 +30,17 @@
 --group:コロナブラー
 --track@radius_corona:半径_コロナブラー,0,200,1,0.1
 --track@trhCorona:閾値(コロナ比%),0,120,30,0.1
---track@baseCells:光芒数,1,10,1,1
---track@octaves:複雑度,1,6,1,1
---track@gain:細やかさ,0,3,0,0.1
+--track@baseCells:光芒数,1,10,4,1
+--track@octaves:複雑度,1,6,3,1
+--track@gain:細やかさ,0,3,1.0,0.1
 --track@rotate:回転,0,360,0,0.1
---track@contrast:極端さ,0,3,0,0.01
+--track@contrast:極端さ,0,3,1.0,0.01
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
---track@seed:シード値,0,100,0,0.01
 --track@rBlur:ブラー成分,0,100,50,0.1
 --track@rCross:クロス比率,0,100,25,0.1
 --track@rCorona:コロナ比率,0,100,25,0.1
---select@mixMode:合成,加算=0,エネルギー保存=1
 --track@MappingBlend:トーンマップ1,0,100,10,0.1
 --track@MappingBlend2:トーンマップ2,0,100,10,0.1
 --group:光の色
@@ -344,6 +347,7 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     }
 ]]
 
+--角度付きFBMブラー
 --[[pixelshader@CauchyFBMBlur:
 Texture2D tempbuffer : register(t0);
 Texture2D FBM : register(t1);
@@ -376,7 +380,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
             float t = 0;
             float str = 1.0;
             if(i != 0 || k != 0){
-                t = frac(atan2((float)k, (float)i) * INV_2PI + 0.5 + rotate);   //これで0~1
+                t = frac((atan2((float)k, (float)i) * INV_2PI + 0.5) * 2.0 + rotate);   //これで0~1
                 float n = FBM.Sample(sampler0, float2(t,0)).r;
                 str = saturate((n - 0.5) * contrast + 0.5);             // FBMは0.5付近に寄るのでコントラストで広げる
             }
@@ -397,19 +401,65 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
 
 --[[pixelshader@BlursMix:
     Texture2D blurred : register(t0);
-    Texture2D clossBlurred : register(t1);
+    Texture2D crossBlurred : register(t1);
     Texture2D coronaBlurred : register(t2);
     SamplerState sampler0 : register(s0);
+    cbuffer constant0 : register(b0){
+        float rBlur;
+        float rCross;
+        float rCorona;
+        float noiseSize;
+        float noiseValue;
+        float seed;
+        float noiseSpeed;
+    };
+    uint hash_u(uint x){
+        x ^= x >> 16;
+        x *= 0x7feb352dU;
+        x ^= x >> 15;
+        x *= 0x846ca68bU;
+        x ^= x >> 16;
+        return x;
+    }
+        // 格子点 c ごとの標準正規乱数 N(0,1)（Box-Muller法）
+    float gauss_at(int2 c, uint seed){
+        uint h1 = hash_u(asuint(c.x) ^ hash_u(asuint(c.y) ^ hash_u(seed)));
+        uint h2 = hash_u(h1 ^ 0x68E31DA4U);
+        float u1 = (float)((h1 >> 8) + 1) * (1.0 / 16777216.0);  // (0,1]：log(0) を避ける
+        float u2 = (float)(h2 >> 8)       * (1.0 / 16777216.0);  // [0,1)
+        return sqrt(-2.0 * log(u1)) * cos(6.2831853 * u2);
+    }
+
+    // size: 粒の大きさ(px)。戻り値は分散がほぼ1の正規ノイズ（だいたい -3〜3）
+    float grain_quality(float2 pos, uint seed, float size){
+        float2 g = pos / max(size, 0.5);
+        int2  b  = (int2)floor(g);
+        float sum = 0.0, w2 = 0.0;
+        [unroll] for(int y = -1; y <= 2; y++){
+            [unroll] for(int x = -1; x <= 2; x++){
+                int2  c = b + int2(x, y);
+                float2 d = g - ((float2)c + 0.5);
+                float w = exp(-dot(d, d) * 1.4);         // 粒の形（ガウス）
+                sum += gauss_at(c, seed) * w;
+                w2  += w * w;
+            }
+        }
+        return sum / sqrt(w2);   // Σw ではなく √Σw² で割ると、場所によらず分散が一定になる
+    }
     float4 BlursMix(float4 pos : SV_Position): SV_Target{
         uint w, h;
         blurred.GetDimensions(w,h);
         float2 texelSize = float2(1.0/w, 1.0/h);
         float2 uv = pos.xy * texelSize;
         float4 Blurred = blurred.Sample(sampler0, uv);
-        float4 ClossBlurred = clossBlurred.Sample(sampler0, uv);
+        float4 CrossBlurred = crossBlurred.Sample(sampler0, uv);
         float4 CoronaBlurred = coronaBlurred.Sample(sampler0, uv);
-        float3 RGB = Blurred.rgb + ClossBlurred.rgb + CoronaBlurred.rgb;
-        float Alp = 1 - (1 - Blurred.a)*(1 - ClossBlurred.a)*(1 - CoronaBlurred.a);
+        float3 RGB = Blurred.rgb*rBlur + CrossBlurred.rgb*rCross + CoronaBlurred.rgb*rCorona;
+        float lum  = dot(RGB, float3(0.2126, 0.7152, 0.0722));
+        float tail = 1.0 - smoothstep(0, 0.9, lum);        // 暗い裾ほど 1
+        float n    = grain_quality(pos.xy, seed * noiseSpeed, noiseSize);            // または grain_fast(...) * 3.5
+        RGB *= max(0.0, 1.0 + noiseValue * tail * n);
+        float Alp = 1 - (1 - Blurred.a)*(1 - CrossBlurred.a)*(1 - CoronaBlurred.a);
         return float4(RGB, Alp);
     }
 
@@ -579,34 +629,6 @@ if gammaCorrection > 0.5 then
     r, g, b = sRGBtoLinear(r, g, b)
 end
 
---展望　裾野の減衰=実質的なグローの光度みたいなものかも知れない　もう一度挙動を考え直して使用感を通常のブラーのグローと同じようなものに直す
---具体的にはガンマ補正有りと無しで使用感が違いすぎる
-obj.effect("オフスクリーン描画")
-if gammaCorrection > 0.5 then
-    obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
-end
-obj.copybuffer("cache:original","object") --cache:original::元画像
-obj.copybuffer("tempbuffer","cache:original")
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
-obj.copybuffer("cache:blurMask","object")
-
---クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなる
---あとはこの時点では色を取らないようにしたい　ブラーのところで色を付けたい
---local ClossTrh = threshold * (trhCross/100) thresholdからtrhCrossが0の時にはマスク100、100の時にはthresholdの値に線形に変化させたい
-local ClossTrh = 100 - trhCross * (1 - threshold/100)
-obj.copybuffer("object","cache:original")
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, ClossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
-obj.copybuffer("cache:clossBlurMask","object")
-
---角度差光付きコーシーブラー(以下コロナブラー)用　こちらも基本マスクを厳しくしている
-local CoronaTrh = 100 - trhCorona * (1 - threshold/100)
-obj.copybuffer("object","cache:original")
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
-obj.copybuffer("cache:coronaBlurMask","object")     --ここを無効化すると一応は動くようになる
-obj.effect("リサイズ","拡大率","10.000","X","10000.000","Y","10.000","ピクセル数でサイズ指定",1)
-obj.pixelshader("FBM","object",{"object"},{seed/10, baseCells, octaves, gain},"copy", "clip")
-obj.copybuffer("cache:FBM","object")
-
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
 --それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
 local Quality = quality
@@ -620,67 +642,108 @@ if radius<5.0 then
     end
 end
 
-local ClossQuality = quality
-local BlurforClossRadius = radius_forC
+local CrossQuality = quality
+local BlurforCrossRadius = radius_forC
 if radius_forC<5.0 then
-    ClossQuality = 2.0 * ClossQuality
-    BlurforClossRadius = BlurforClossRadius * 0.75
+    CrossQuality = 2.0 * CrossQuality
+    BlurforCrossRadius = BlurforCrossRadius * 0.75
     if radius<1.5 then
-        ClossQuality = 2.0 * ClossQuality
-        BlurforClossRadius = BlurforClossRadius * 0.75
+        CrossQuality = 2.0 * CrossQuality
+        BlurforCrossRadius = BlurforCrossRadius * 0.75
     end
 end
 
-
-obj.copybuffer("object","cache:blurMask")
-
-if mode ~=2 then
-    --ブラー部分
-    obj.effect("リサイズ","拡大率",50)
-    for i=1, Quality+2 do
-        obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2))},"copy","clip")
-    end
-    obj.effect("リサイズ","拡大率",200)
-    obj.copybuffer("cache:blurred","object") --cache:blurred::閾値処理後のぼかしが終わった後
-
-    --クロスブラー部分
-    obj.copybuffer("object","cache:clossBlurMask")
-    obj.effect("リサイズ","拡大率",50)
-    obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test*test},"copy","clamp")
-    for i=1, ClossQuality+2 do
-        obj.pixelshader("CauchyBlur","object",{"object"},{BlurforClossRadius, angle + i*(180/(ClossQuality+2))},"copy","clip")
-    end
-    obj.effect("リサイズ","拡大率",200)
-    obj.copybuffer("cache:Clossblurred", "object") --cache:Clossblurred::クロスブラー後
-
-    --コロナブラー部分
-    obj.copybuffer("object","cache:coronaBlurMask")
-    obj.effect("リサイズ","拡大率")
-    local Radius = radius_corona
-    if radius_corona > 128 then
-        obj.effect("リサイズ","拡大率",6.25)
-        Radius = radius_corona / 16
-    elseif radius_corona > 16 then
-        obj.effect("リサイズ","拡大率",12.5)
-        Radius = radius_corona / 8
-    elseif radius_corona > 1 then
-        obj.effect("リサイズ","拡大率",20)
-        Radius = radius_corona / 5
-    end
-    obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast},"copy","clip");
-    if radius_corona > 128 then
-        obj.effect("リサイズ","拡大率",1600)
-    elseif radius_corona > 16 then
-        obj.effect("リサイズ","拡大率",800)
-    elseif radius_corona > 1 then
-        obj.effect("リサイズ","拡大率",500)
-    end
-    obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
-
-    --クロスブラーとブラーで合算　近いうちにコロナブラーも合算する
-    obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Clossblurred", "cache:Coronablurred"},{},"copy","clip")
-    obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
+--縦横比用
+local Xsize = 100
+local Ysize = 100
+local Xresize = 100
+local Yresize = 100
+if aspect > 1 then
+    Xsize = 100 / math.abs(aspect)
+    Xresize = 100 * math.abs(aspect)
 end
+if aspect < -1 then
+    Ysize = 100 / math.abs(aspect)
+    Yresize = 100 * math.abs(aspect)
+end
+
+--展望　裾野の減衰=実質的なグローの光度みたいなものかも知れない　もう一度挙動を考え直して使用感を通常のブラーのグローと同じようなものに直す
+--具体的にはガンマ補正有りと無しで使用感が違いすぎる
+obj.effect("オフスクリーン描画")
+if gammaCorrection > 0.5 then
+    obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
+end
+
+
+--普通のコーシーブラー用
+obj.copybuffer("cache:original","object") --cache:original::元画像
+obj.effect("リサイズ","X",Xsize,"Y",Ysize)
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.effect("リサイズ","拡大率",50)
+for i=1, Quality+2 do
+    obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2))},"copy","clip")
+end
+obj.effect("リサイズ","拡大率",200)
+obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.copybuffer("cache:blurred","object") --cache:blurred::閾値処理後のぼかしが終わった後
+
+
+--クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなる
+--あとはこの時点では色を取らないようにしたい　ブラーのところで色を付けたい
+--local CrossTrh = threshold * (trhCross/100) thresholdからtrhCrossが0の時にはマスク100、100の時にはthresholdの値に線形に変化させたい
+local CrossTrh = 100 - trhCross * (1 - threshold/100)
+obj.copybuffer("object","cache:original")
+obj.effect("リサイズ","X",Xsize,"Y",Ysize)
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CrossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.copybuffer("cache:crossBlurMask","object")
+obj.copybuffer("object","cache:crossBlurMask")
+obj.effect("リサイズ","拡大率",50)
+obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test*test},"copy","clamp")
+for i=1, CrossQuality+2 do
+    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2))},"copy","clip")
+end
+obj.effect("リサイズ","拡大率",200)
+obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.copybuffer("cache:Crossblurred", "object") --cache:Crossblurred::クロスブラー後
+
+
+--角度差光付きコーシーブラー(以下コロナブラー)用　こちらも基本マスクを厳しくしている
+obj.effect("リサイズ","拡大率","10.000","X","10000.000","Y","10.000","ピクセル数でサイズ指定",1)
+obj.pixelshader("FBM","object",{"object"},{seed/10, baseCells, octaves, gain},"copy", "clip")
+obj.copybuffer("cache:FBM","object")
+local CoronaTrh = 100 - trhCorona * (1 - threshold/100)
+obj.copybuffer("object","cache:original")
+obj.effect("リサイズ","X",Xsize,"Y",Ysize)
+obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.copybuffer("cache:coronaBlurMask","object")     --ここを無効化すると一応は動くようになる
+obj.copybuffer("object","cache:coronaBlurMask")
+obj.effect("リサイズ","拡大率")
+Radius = radius_corona
+if radius_corona > 128 then
+    obj.effect("リサイズ","拡大率",6.25)
+    Radius = radius_corona / 16
+elseif radius_corona > 16 then
+    obj.effect("リサイズ","拡大率",12.5)
+    Radius = radius_corona / 8
+elseif radius_corona > 1 then
+    obj.effect("リサイズ","拡大率",20)
+    Radius = radius_corona / 5
+end
+obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast},"copy","clip");
+if radius_corona > 128 then
+    obj.effect("リサイズ","拡大率",1600)
+elseif radius_corona > 16 then
+    obj.effect("リサイズ","拡大率",800)
+elseif radius_corona > 1 then
+    obj.effect("リサイズ","拡大率",500)
+end
+obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
+
+--クロスブラーとブラーとコロナブラーで合算する
+obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Crossblurred", "cache:Coronablurred"},{rBlur/100, rCross/100, rCorona/100, noiseSize, noiseValue/100, seed, noiseSpeed},"copy","clip")
+obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
+
 
 
 if mode == 0 then
