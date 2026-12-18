@@ -1,0 +1,228 @@
+--track@radius:半径,0,200,1,1
+--track@seed:シード値,0,1000,1,0.1
+--track@baseCells:拡大度,1,10,1,1
+--track@octaves:複雑度,1,6,1,1
+--track@gain:細かさ,0,3,0,0.1
+--track@rotate:回転,0,360,0,0.1
+--track@contrast:コントラスト,0,10,0,0.01
+--track@HDR:HDR,1,100,1,0.01
+--select@preView:プレビュー,ブラー=0, カーネル描画=1
+--filter
+
+--obj.pixelshader("FBM","object",{"object"},{seed, baseCells, octaves, gain},"copy", "clip")
+--[[pixelshader@FBM:
+    Texture2D tempbuffer : register(t0);
+    SamplerState sampler0 : register(s0);
+    cbuffer constant0 : register(b0){
+        float seed;
+        float baseCells;
+        float octaves;
+        float gain;
+    };
+    static const float INV_2PI = 0.15915494309;
+
+    // 軽量整数ハッシュ（前回と同じ）
+    uint hash_u(uint x){
+        x ^= x >> 16;
+        x *= 0x7feb352dU;
+        x ^= x >> 15;
+        x *= 0x846ca68bU;
+        x ^= x >> 16;
+        return x;
+    }
+
+    // 2つの整数キーから [0,1)
+    float hash01(uint a, uint b){
+        uint h = hash_u(a * 0x9E3779B9U ^ hash_u(b));
+        return (float)(h >> 8) * (1.0 / 16777216.0);
+    }
+
+    // 一周で繋がる1Dバリューノイズ
+    //   t     : 角度 [0,1]（0 と 1 が同じ向き）
+    //   cells : 一周あたりの山の数（整数でないと継ぎ目ができる）
+    float periodic_value_noise(float t, uint cells, uint key){
+        float x  = t * cells;                 // [0, cells]
+        float x0 = floor(x);
+        float f  = x - x0;                    // [0,1)
+        f = f * f * (3.0 - 2.0 * f);          // smoothstep
+        uint c0 = (uint)x0 % cells;           // [0, cells)
+        uint c1 = (c0 + 1) % cells;           // 最後のセルの次は 0 に戻る → 一周で繋がる
+        return lerp(hash01(c0, key), hash01(c1, key), f);   // [0,1)
+    }
+
+    // 位置tに対する角度FBM。戻り値 [0,1)
+    //   seed      : 整数シード
+    //   baseCells : 一番粗いオクターブの、一周あたりの山の数（細かさ）
+    //   octaves   : 重ねる回数
+    //   gain      : オクターブごとの振幅の減衰（0.5 が標準）
+    //   rotate    : 今回は廃止
+    float angle_fbm(float t, int seed, uint baseCells, int octaves, float gain){
+        uint seedKey = hash_u(asuint(seed));
+
+        float sum = 0.0, amp = 1.0, norm = 0.0;
+        uint cells = max(baseCells, 1u);
+        [loop]
+        for(int o = 0; o < octaves; o++){
+            uint key = seedKey ^ hash_u((uint)o * 0x85EBCA6BU + 0x632BE5ABU);  // オクターブごとに別の乱数列
+            sum  += periodic_value_noise(t, cells, key) * amp;
+            norm += amp;
+            amp  *= gain;
+            cells *= 2;              // 2倍の整数なので周期性は保たれる
+        }
+        return sum / norm;           // [0,1)
+    }
+
+    // シードを小数で渡して、整数間でなめらかに変化させたい場合（計算量は2倍）
+    float angle_fbm_smooth(float t, float seed, uint baseCells, int octaves, float gain){
+        float s0 = floor(seed);
+        float f  = seed - s0;
+        int si = (int)s0;
+        return lerp(angle_fbm(t, si,     baseCells, octaves, gain),
+                    angle_fbm(t, si + 1, baseCells, octaves, gain), f);
+    }
+    float4 FBM(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
+        float n = angle_fbm_smooth(uv.x, seed, baseCells, octaves, gain);
+        return float4(n,n,n,1);
+    }
+]]
+
+--[[pixelshader@KernelView:
+Texture2D tempbuffer : register(t0);
+Texture2D FBM : register(t1);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float radius;
+    float rotate;
+    float contrast;
+    float showMode;   // 0: 重み込み, 1: 角度の強さだけ
+};
+static const float INV_2PI = 0.15915494309;
+
+float4 KernelView(float4 pos : SV_Position) : SV_Target{
+    uint w, h;
+    tempbuffer.GetDimensions(w, h);
+    float2 p = pos.xy - float2(w, h) * 0.5;          // 中心からのピクセル単位のオフセット（ループの i,k と同じ向き）
+
+    float t   = frac(atan2(p.y, p.x) * INV_2PI + 0.5 + rotate);
+    float n   = FBM.Sample(sampler0, float2(t, 0.5)).r;
+    float str = saturate((n - 0.5) * contrast + 0.5);
+
+    float dist = length(p) / max(radius, 1e-4);
+    float wgt  = pow(dist * dist + 1.0, -1.5) * str;
+
+    float v = (showMode > 0.5) ? str : wgt;
+    return float4(v, v, v, 1.0);
+}
+]]
+
+--[[pixelshader@CauchyFBMBlur:
+Texture2D tempbuffer : register(t0);
+Texture2D FBM : register(t1);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float radius;
+    float rotate;
+    float contrast;
+    float HDR;
+};
+static const float INV_2PI = 0.15915494309;
+
+float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
+    uint w,h;
+    tempbuffer.GetDimensions(w,h);
+    float2 texelSize = float2(1.0/w, 1.0/h);
+    float2 uv = pos.xy * texelSize;
+
+    float4 result =  float4(0,0,0,0);
+
+    int samples = (int)(radius * 6.0);
+    samples = clamp(samples, (int)32, (int)256);
+
+
+    float totalW = 0.0;
+    if(radius == 0.0)return tempbuffer.Sample(sampler0, uv);
+    for(int i = (-1 * samples); i <= samples; i++){
+        for(int k = (-1 * samples); k <= samples; k++){
+            float2 offset = float2(i * texelSize.x, k * texelSize.y);
+            float2 sampleUV = uv + offset;
+            float t = 0;
+            float str = 1.0;
+            if(i != 0 || k != 0){
+                t = frac(atan2((float)k, (float)i) * INV_2PI + 0.5 + rotate);   //これで0~1
+                float n = FBM.Sample(sampler0, float2(t,0)).r;
+                str = saturate((n - 0.5) * contrast + 0.5);             // FBMは0.5付近に寄るのでコントラストで広げる
+            }
+            float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
+            float dist = abs(length(float2(i, k)))/radius;
+            float weight = pow((dist * dist + 1.0), -1.5) * inside * str;
+            result += tempbuffer.Sample(sampler0, sampleUV) * weight;
+            totalW += weight;
+        }
+
+    }
+    result /= totalW;
+    result *= HDR;
+    result.a = saturate(result.a);
+    return result;
+
+}
+]]
+obj.copybuffer("tempbuffer","object")--tempbufferに元の映像を退避。
+obj.effect("リサイズ","拡大率","10.000","X","10000.000","Y","10.000","ピクセル数でサイズ指定",1)
+obj.pixelshader("FBM","object",{"object"},{seed/10, baseCells, octaves, gain},"copy", "clip")
+obj.copybuffer("cache:FBM","object")
+obj.copybuffer("object","tempbuffer")
+
+if preView == 1 then
+    obj.pixelshader("KernelView","object",{"object","cache:FBM"},
+        {radius, rotate / 360, contrast, 0},"copy","clip")
+else
+    local Radius = radius
+    if radius > 128 then
+        obj.effect("リサイズ","拡大率",6.25)
+        Radius = radius / 16
+    elseif radius > 16 then
+        obj.effect("リサイズ","拡大率",12.5)
+        Radius = radius / 8
+    elseif radius > 1 then
+        obj.effect("リサイズ","拡大率",20)
+        Radius = radius / 5
+    end
+    obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast, HDR},"copy","clip");
+    if radius > 128 then
+        obj.effect("リサイズ","拡大率",1600)
+    elseif radius > 16 then
+        obj.effect("リサイズ","拡大率",800)
+    elseif radius > 1 then
+        obj.effect("リサイズ","拡大率",500)
+    end
+
+    if(obj.getinfo("filter")) then
+        obj.draw()
+        obj.copybuffer("object","framebuffer")
+    end
+end
+local Radius = radius
+if radius > 128 then
+    obj.effect("リサイズ","拡大率",6.25)
+    Radius = radius / 16
+elseif radius > 64 then
+    obj.effect("リサイズ","拡大率",12.5)
+    Radius = radius / 8
+elseif radius > 0 then
+    obj.effect("リサイズ","拡大率",25)
+    Radius = radius / 4
+end
+obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast, HDR},"copy","clip");
+if radius > 128 then
+    obj.effect("リサイズ","拡大率",1600)
+elseif radius > 64 then
+    obj.effect("リサイズ","拡大率",800)
+elseif radius > 0 then
+    obj.effect("リサイズ","拡大率",400)
+end
+
+if(obj.getinfo("filter")) then
+	obj.draw()
+	obj.copybuffer("object","framebuffer")
+end
