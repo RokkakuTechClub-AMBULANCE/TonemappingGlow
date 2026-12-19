@@ -1,5 +1,5 @@
 --label:光効果
---select@mode: モード,レイヤーにグロー効果=0, フレームバッファにレイヤーのグローを合成=1, 閾値検出結果表示=2, 検出後ブラー表示=3
+--select@mode:モード, レイヤーにグロー効果=0, フレームバッファにレイヤーのグローを合成=1, 閾値検出結果表示=2, 検出後ブラー表示=3
 --track@exposure:露出_光のみ,0,100,25.0,0.1
 --track@middleGrey:露出_全体,0,100,50.0,0.1
 --track@threshold:マスク,0,100,30,0.1
@@ -7,34 +7,43 @@
 --track@bias:彩度の影響,-100,100,0,0.1
 --check@gammaCorrection:ガンマ補正,0
 --track@gamma:光の急峻さ,0.2,3,2.3,0.01
+--track@seed:シード値,0,100,0,0.01
+--label:効果
 --track@noiseSize:ノイズ粒サイズ,1,3;
 --track@noiseValue:ノイズ,0,100,0,0.1;
 --track@noiseSpeed:ノイズ速度,0,10,0,0.1;
---track@seed:シード値,0,100,0,0.01
 --track@aspect:縦長<->横長,-5,5,0,0.01
+--track@chroma:色にじみ,-10,10,5,0.01
+--label:色収差
+--track@chromaGlowR:光色収差R,0,100,100,0.01;
+--track@chromaGlowG:光色収差G,0,100,100,0.01;
+--track@chromaGlowB:光色収差B,0,100,100,0.01;
+--select@pixelChroma:中央色収差, 青赤=0, 赤緑=1, 緑青=2
 --group:ブラー
 --track@radius:半径,0,50,7.0,0.1
---track@quality:ブラー品質,0,3,0,1
+--track@quality:ブラー品質,0,3,2,1
 --track@angle:角度,-360,360,0,0.1
 --group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
 --track@trhCross:閾値(マスク比%),0,120,30,0.1
 --track@radius_forC:ぼかし_クロスブラー,0,20,1,0.1
 --track@biim:光条数,1,16,4,1
---track@strength:コントラスト,0,10,1,0.01
+--track@strength:強さ,0,10,1,0.01
 --track@angle_All:全体角度,0,360,360,0.1
 --track@radCodd:奇数羽効果,0,100,0,0.1
 --track@radCrand:長さランダム,0,100,0,0.1
 --track@radius_core:中心部分強度,0,20,0,0.1
 --track@test:裾野の減衰,1,100,30,0.1
+--select@clossMode:見た目,重みの平均値=0, 加算そのまま=1
 --group:コロナブラー
 --track@radius_corona:半径_コロナブラー,0,200,1,0.1
+--track@quality_corona:画質,1,5,2,1
 --track@trhCorona:閾値(コロナ比%),0,120,30,0.1
 --track@baseCells:光芒数,1,10,4,1
 --track@octaves:複雑度,1,6,3,1
 --track@gain:細やかさ,0,3,1.0,0.1
 --track@rotate:回転,0,360,0,0.1
---track@contrast:極端さ,0,3,1.0,0.01
+--track@contrast:コントラスト,0,3,1.0,0.01
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
@@ -126,35 +135,54 @@ SamplerState sampler0 : register(s0);
 cbuffer constant0 : register(b0){
     float radius;
     float angle;
+    float chroma;
+    float cR, cG, cB;
 };
-float4 CauchyBlur(float4 pos : SV_Position): SV_Target{
-    uint w,h;
-    tempbuffer.GetDimensions(w,h);
-    float2 texelSize = float2(1.0/w, 1.0/h);
+float4 CauchyBlur(float4 pos : SV_Position) : SV_Target{
+    uint w, h;
+    tempbuffer.GetDimensions(w, h);
+    float2 texelSize = float2(1.0 / w, 1.0 / h);
     float2 uv = pos.xy * texelSize;
 
-    float4 result =  float4(0,0,0,0);
+    if(radius == 0) return tempbuffer.Sample(sampler0, uv);
 
-    int samples = (int)(radius * 6.0);
-    samples = clamp(samples, (int)32, (int)256);
-    float pi = 3.1415926;
-    float rad = angle / 180 * pi;
+    // チャンネル別の半径（正: Rが外側まで / 負: Bが外側まで）
+    float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
+    float3 radiusRGB = radius * float3((1.0 + ad), 1.0, (1.0 - ad));
+    float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
+    float  rMax  = max(max(radiusRGB.r, radiusRGB.b), radiusRGB.g);
 
-    float totalW = 0.0;
-    if(radius == 0)return tempbuffer.Sample(sampler0, uv);
-    float2 angles = float2(cos(rad), sin(rad));
-    for(int i = (-1 * samples); i <= samples; i++){
-        float2 offset = i * angles * texelSize;
-        float2 sampleUV = uv + offset;
+    // サンプル数は一番広いチャンネルに合わせる
+    int samples = clamp((int)(rMax * 6.0), 32, 256);
+
+    float rad = angle / 180.0 * 3.1415926;
+    float2 dir = float2(cos(rad), sin(rad));
+
+    float3 sumRGB = 0;  float3 totalW = 0;
+    float  sumA   = 0;  float  totalA = 0;
+
+    for(int i = -samples; i <= samples; i++){
+        float2 sampleUV = uv + i * dir * texelSize;
         float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
-        float dist = abs(float(i))/radius;
-        float weight = pow((dist * dist + 1.0), -1.5) * inside;
-        result += tempbuffer.Sample(sampler0, sampleUV) * weight;
-        totalW += weight;
-    }
-    result /= totalW;
-    return result;
+        float4 c = tempbuffer.Sample(sampler0, sampleUV);   // 読み込みは1回
 
+        float  i2 = (float)(i * i);
+        float3 rs = rsqrt(i2 * invR2 + 1.0);                // 1/sqrt(dist² + 1)
+        float3 wv = rs * rs * rs * inside;                  // (dist²+1)^-1.5 をチャンネル別に
+
+        sumRGB += c.rgb * wv;
+        totalW += wv;
+
+        // アルファは一番広いチャンネルの重みでぼかす
+        float wA = (ad >= 0) ? wv.r : wv.b;
+        sumA   += c.a * wA;
+        totalA += wA;
+    }
+
+    float3 rgb = sumRGB / max(totalW, 1e-6);
+    float  a   = sumA   / max(totalA, 1e-6);
+    a = max(a, max(rgb.r, max(rgb.g, rgb.b)));              // プリマルチプライドの rgb ≦ a を保つ
+    return float4(rgb, a);
 }
 ]]
 
@@ -173,6 +201,9 @@ cbuffer constant0 : register(b0){
     float seed;
     float radius_core;
     float test;
+    float chroma;
+    float mode;
+    float cR, cG, cB;
 };
 // 軽量整数ハッシュ
 uint hash_u(uint x){
@@ -207,12 +238,11 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     float4 result = float4(0,0,0,0);
     float4 result_pls = float4(0,0,0,0);
 
-    int samples = (int)(radius_cross * 6.0);
-    samples = clamp(samples, (int)32, (int)256);
     float pi = 3.1415926;
     float rad = angle / 180 * pi;
 
-    float totalW = 0.0;
+    float3 sumRGB = 0;  float3 totalW = 0;
+    float  sumA   = 0;  float  totalA = 0;
 
     float angle_rad = radians(angle);
     float angle_plus = (biim > 1) ? radians(angle_All / biim) : 0.0;
@@ -220,7 +250,8 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
     float random1 = rand_smooth(1, seed);
     float random2 = rand_smooth(2, seed*2.53);
     uint n = (uint)biim;
-    for(uint i = 0; i < n; i++){
+
+    for(uint i = 0; i < n; i++){    //ビームごとにブラー
         float radius_biim = radius_cross;
         if(n % 2 < 1 && n % 4 != 0){
             if(i % 2 < 1){
@@ -234,19 +265,48 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         radius_biim *= 1.0 - saturate(radCrand) * r;
         //芯の方では全く加算されず、裾の方を得た時だけに加算される方式のfloat4 result_plsを作りたい
         //けどとりあえず全加算で作ってみる
-        result += tempbuffer.Sample(sampler0, uv);
+        float4 centerCol = tempbuffer.Sample(sampler0, uv);
+        sumRGB += centerCol.rgb;
+        totalW += 1.0;
+        sumA += centerCol.a;
+        totalA += 1.0;
         float2 angles = float2(cos(angle_rad + angle_plus * i), sin(angle_rad + angle_plus * i));
-        for(int x = 1; x < radius_biim; x++){
-            float2 offset = x * texelSize * angles;
-            float2 sampleUV = uv + offset;
+            // チャンネル別の半径（正: Rが外側まで / 負: Bが外側まで）
+        float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
+        float3 radiusRGB = radius_biim * float3(1.0 + ad, 1.0, 1.0 - ad);
+        float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
+        float  rMax  = max(radiusRGB.r, radiusRGB.b);
+        float sibori = test * test;
+        if(mode > 0.5)sibori = (test*6.0)*(test*6.0);
+
+        for(int x = 1; x < rMax; x++){
+            float2 sampleUV = uv + x * texelSize * angles;
             float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
-            float dist = abs(float(x))/radius_biim;
-            float weight = 1.0 / (dist * dist * test + 1.0) * (1.0 - dist * dist);
-            float4 sampleCol = tempbuffer.Sample(sampler0, sampleUV) * weight * inside;
-            result += sampleCol;
+
+            float  x2 = (float)(x * x);                 // ピクセル単位の距離²
+            float3 d2 = x2 * invR2;                     // (x / radiusRGB)² をチャンネル別に
+            float3 weight = 1.0 / (d2 * sibori + 1.0) * saturate(1.0 - d2) * inside;
+
+            float4 sampleCol = tempbuffer.Sample(sampler0, sampleUV);
+            sumRGB += sampleCol.rgb * weight;           // inside は weight に入っているので1回でOK
+            totalW += weight;
+
+            float wA = (ad >= 0) ? weight.r : weight.b;
+            sumA   += sampleCol.a * wA;
+            totalA += wA;
         }
     }
-    result.rgb = 1.0 -exp(-result.rgb);
+    //重さの合計を測る処理
+    float3 rgb = sumRGB;
+    float  a   = sumA;
+    if(mode < 0.5){
+        rgb = rgb / max(totalW, 1e-6);
+        a   = a   / max(totalA, 1e-6);
+    }
+
+    a = max(a, max(rgb.r, max(rgb.g, rgb.b)));
+    result = float4(rgb, a);
+    if(mode > 0.5)result.rgb = 1.0 -exp(-result.rgb);
     float4 sampleMax = float4(0,0,0,0);
     if(radius_core > 0){
         for(int x = -radius_core; x < radius_core; x++){
@@ -356,6 +416,8 @@ cbuffer constant0 : register(b0){
     float radius;
     float rotate;
     float contrast;
+    float chroma;
+    float cR, cG, cB;
 };
 static const float INV_2PI = 0.15915494309;
 
@@ -365,13 +427,18 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
     float2 texelSize = float2(1.0/w, 1.0/h);
     float2 uv = pos.xy * texelSize;
 
-    float4 result =  float4(0,0,0,0);
 
-    int samples = (int)(radius * 6.0);
-    samples = clamp(samples, (int)32, (int)256);
+    float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
+    float3 radiusRGB = radius * float3(1.0 + ad, 1.0, 1.0 - ad);
+    float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
+    float  rMax  = max(radiusRGB.r, radiusRGB.b);
 
+    // サンプル数は一番広いチャンネルに合わせる
+    int samples = clamp((int)(rMax * 10.0), 32, 512);
 
-    float totalW = 0.0;
+    float3 sumRGB = 0;  float3 totalW = 0;
+    float  sumA   = 0;  float  totalA = 0;
+
     if(radius == 0.0)return tempbuffer.Sample(sampler0, uv);
     for(int i = (-1 * samples); i <= samples; i++){
         for(int k = (-1 * samples); k <= samples; k++){
@@ -385,17 +452,26 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
                 str = saturate((n - 0.5) * contrast + 0.5);             // FBMは0.5付近に寄るのでコントラストで広げる
             }
             float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
-            float dist = abs(length(float2(i, k)))/radius;
-            float weight = pow((dist * dist + 1.0), -1.5) * inside * str;
-            result += tempbuffer.Sample(sampler0, sampleUV) * weight;
-            totalW += weight;
+            float4 c = tempbuffer.Sample(sampler0, sampleUV);   // 読み込みは1回
+
+            float i2 = (float)(i * i + k * k);
+            float3 rs = rsqrt(i2 * invR2 + 1.0);
+            float3 wv = rs * rs * rs * inside * str;
+
+            sumRGB += c.rgb * wv;
+            totalW += wv;
+
+            // アルファは一番広いチャンネルの重みでぼかす
+            float wA = (ad >= 0) ? wv.r : wv.b;
+            sumA   += c.a * wA;
+            totalA += wA;
         }
 
     }
-    result /= totalW;
-    result.a = saturate(result.a);
-    return result;
-
+    float3 rgb = sumRGB / max(totalW, 1e-6);
+    float  a   = sumA   / max(totalA, 1e-6);
+    a = max(a, max(rgb.r, max(rgb.g, rgb.b)));              // プリマルチプライドの rgb ≦ a を保つ
+    return float4(rgb, a);
 }
 ]]
 
@@ -681,7 +757,7 @@ obj.effect("リサイズ","X",Xsize,"Y",Ysize)
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.effect("リサイズ","拡大率",50)
 for i=1, Quality+2 do
-    obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2))},"copy","clip")
+    obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2)), chroma/100, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clip")
 end
 obj.effect("リサイズ","拡大率",200)
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
@@ -698,9 +774,9 @@ obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CrossTrh / 100
 obj.copybuffer("cache:crossBlurMask","object")
 obj.copybuffer("object","cache:crossBlurMask")
 obj.effect("リサイズ","拡大率",50)
-obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test*test},"copy","clamp")
+obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test, chroma/100, clossMode, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clamp")
 for i=1, CrossQuality+2 do
-    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2))},"copy","clip")
+    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2)), chroma/100},"copy","clip")
 end
 obj.effect("リサイズ","拡大率",200)
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
@@ -715,27 +791,32 @@ local CoronaTrh = 100 - trhCorona * (1 - threshold/100)
 obj.copybuffer("object","cache:original")
 obj.effect("リサイズ","X",Xsize,"Y",Ysize)
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
-obj.copybuffer("cache:coronaBlurMask","object")     --ここを無効化すると一応は動くようになる
+obj.copybuffer("cache:coronaBlurMask","object")     
 obj.copybuffer("object","cache:coronaBlurMask")
 obj.effect("リサイズ","拡大率")
+Quality = quality_corona
+local first, second, third
+first = 16/Quality
+second = 8/Quality
+third = 5/Quality
 Radius = radius_corona
 if radius_corona > 128 then
-    obj.effect("リサイズ","拡大率",6.25)
-    Radius = radius_corona / 16
+    obj.effect("リサイズ","拡大率",100/first)
+    Radius = radius_corona / first
 elseif radius_corona > 16 then
-    obj.effect("リサイズ","拡大率",12.5)
-    Radius = radius_corona / 8
+    obj.effect("リサイズ","拡大率",100/second)
+    Radius = radius_corona / second
 elseif radius_corona > 1 then
-    obj.effect("リサイズ","拡大率",20)
-    Radius = radius_corona / 5
+    obj.effect("リサイズ","拡大率",100/third)
+    Radius = radius_corona / third
 end
-obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast},"copy","clip");
+obj.pixelshader("CauchyFBMBlur","object",{"object", "cache:FBM"},{Radius, rotate / 360, contrast, chroma/100, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clip");
 if radius_corona > 128 then
-    obj.effect("リサイズ","拡大率",1600)
+    obj.effect("リサイズ","拡大率",100*first)
 elseif radius_corona > 16 then
-    obj.effect("リサイズ","拡大率",800)
+    obj.effect("リサイズ","拡大率",100*second)
 elseif radius_corona > 1 then
-    obj.effect("リサイズ","拡大率",500)
+    obj.effect("リサイズ","拡大率",100*third)
 end
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
 obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
