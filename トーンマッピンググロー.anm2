@@ -48,9 +48,9 @@
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
 --track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
---track@rBlur:ブラー成分,0,100,50,0.1
---track@rCross:クロス比率,0,100,25,0.1
---track@rCorona:コロナ比率,0,100,25,0.1
+--track@rBlur:ブラー成分,0,100,50,0.01
+--track@rCross:クロス比率,0,100,25,0.01
+--track@rCorona:コロナ比率,0,100,25,0.01
 --track@MappingBlend:トーンマップ1,0,100,10,0.1
 --track@MappingBlend2:トーンマップ2,0,100,10,0.1
 --group:光の色
@@ -872,7 +872,7 @@ obj.effect("リサイズ","X",Xresize,"Y",Yresize)
 obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
 
 --クロスブラーとブラーとコロナブラーで合算する
-obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Crossblurred", "cache:Coronablurred"},{rBlur/100, rCross/100, rCorona/10000, noiseSize, noiseValue/100, seed, noiseSpeed},"copy","clip")
+obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Crossblurred", "cache:Coronablurred"},{rBlur/100, rCross/100, rCorona/100, noiseSize, noiseValue/100, seed, noiseSpeed},"copy","clip")
 obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 
 
