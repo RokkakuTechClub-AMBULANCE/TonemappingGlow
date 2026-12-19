@@ -84,7 +84,7 @@ float3 LinearToSrgb(float3 c)
 
 float4 gammaFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
     float4 rgba = tempbuffer.Sample(sampler0,uv);
-    float3 rgb;
+    float3 rgb = 0;
     if(rgba.a > 1e-5)rgb = float3(rgba.rgb / rgba.a);
     float3 result;
     if(SW > 0.5)result = LinearToSrgb(rgb);
@@ -136,7 +136,9 @@ cbuffer constant0 : register(b0){
     float radius;
     float angle;
     float chroma;
-    float cR, cG, cB;
+    float cR;
+    float cG;
+    float cB;
 };
 float4 CauchyBlur(float4 pos : SV_Position) : SV_Target{
     uint w, h;
@@ -148,7 +150,7 @@ float4 CauchyBlur(float4 pos : SV_Position) : SV_Target{
 
     // チャンネル別の半径（正: Rが外側まで / 負: Bが外側まで）
     float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
-    float3 radiusRGB = radius * float3((1.0 + ad), 1.0, (1.0 - ad));
+    float3 radiusRGB = radius * float3((1.0 + ad)*cR, 1.0*cG, (1.0 - ad)*cB);
     float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
     float  rMax  = max(max(radiusRGB.r, radiusRGB.b), radiusRGB.g);
 
@@ -698,11 +700,12 @@ local r, g, b = RGB(col)
 local h, s, v = RGBtoHSV(r, g, b)
 h = (h + hueShift) % 360  -- hueShiftを外部パラメータで渡す
 --彩度変化
-s = s + (saturateShift / 100);
 s = math.max(0, math.min(1, s + saturateShift / 100))
+
 r, g, b = HSVtoRGB(h, s, v)
 if gammaCorrection > 0.5 then
-    r, g, b = sRGBtoLinear(r, g, b)
+    r, g, b = sRGBtoLinear(r/255, g/255, b/255)
+    r, g, b = r * 255, g * 255, b * 255
 end
 
 --コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
@@ -723,7 +726,7 @@ local BlurforCrossRadius = radius_forC
 if radius_forC<5.0 then
     CrossQuality = 2.0 * CrossQuality
     BlurforCrossRadius = BlurforCrossRadius * 0.75
-    if radius<1.5 then
+    if radius_forC<1.5 then
         CrossQuality = 2.0 * CrossQuality
         BlurforCrossRadius = BlurforCrossRadius * 0.75
     end
@@ -776,7 +779,7 @@ obj.copybuffer("object","cache:crossBlurMask")
 obj.effect("リサイズ","拡大率",50)
 obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test, chroma/100, clossMode, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clamp")
 for i=1, CrossQuality+2 do
-    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2)), chroma/100},"copy","clip")
+    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2)), chroma/100, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clip")
 end
 obj.effect("リサイズ","拡大率",200)
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
