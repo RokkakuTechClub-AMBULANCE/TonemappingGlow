@@ -84,13 +84,17 @@ float3 LinearToSrgb(float3 c)
 }
 
 float4 gammaFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
-    float4 rgba = tempbuffer.Sample(sampler0,uv);
-    float3 rgb = 0;
-    if(rgba.a > 1e-5)rgb = float3(rgba.rgb / rgba.a);
+    float4 rgba = tempbuffer.Sample(sampler0, uv);
     float3 result;
-    if(SW > 0.5)result = LinearToSrgb(rgb);
-    else result = SrgbToLinear(rgb);
-    return float4(result*rgba.a, rgba.a);
+    if(rgba.a > 0.1){
+        // 通常のピクセル：アンプリマルチプライ → 変換 → プリマルチプライ
+        float3 rgb = rgba.rgb / rgba.a;
+        result = (SW > 0.5 ? LinearToSrgb(rgb) : SrgbToLinear(rgb)) * rgba.a;
+    }else{
+        // a ≒ 0 の発光ピクセル：rgb をそのまま変換（加算のまま残す）
+        result = (SW > 0.5) ? LinearToSrgb(rgba.rgb) : SrgbToLinear(rgba.rgb);
+    }
+    return float4(result, rgba.a);
 }
 ]]
 
@@ -572,7 +576,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float4 CoronaBlurred = coronaBlurred.Sample(sampler0, uv);
         float3 RGB = Blurred.rgb*rBlur + CrossBlurred.rgb*rCross + CoronaBlurred.rgb*rCorona;
         float lum  = dot(RGB, float3(0.2126, 0.7152, 0.0722));
-        float tail = 1.0 - smoothstep(0, 0.9, lum);        // 暗い裾ほど 1
+        float tail = 1.0 - smoothstep(0, 1.0, lum);        // 暗い裾ほど 1
         float n    = grain_quality(pos.xy, seed * noiseSpeed, noiseSize);            // または grain_fast(...) * 3.5
         RGB *= max(0.0, 1.0 + noiseValue * tail * n);
         float Alp = 1 - (1 - Blurred.a)*(1 - CrossBlurred.a)*(1 - CoronaBlurred.a);
@@ -845,9 +849,6 @@ obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 10
 
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
 
-obj.copybuffer("cache:coronaBlurMask","object")
-obj.copybuffer("object","cache:coronaBlurMask")
-
 Radius = radius_corona
 if radius_corona > 128 then
     obj.effect("リサイズ","拡大率",100/first)
@@ -871,7 +872,7 @@ obj.effect("リサイズ","X",Xresize,"Y",Yresize)
 obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
 
 --クロスブラーとブラーとコロナブラーで合算する
-obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Crossblurred", "cache:Coronablurred"},{rBlur/100, rCross/100, rCorona/100, noiseSize, noiseValue/100, seed, noiseSpeed},"copy","clip")
+obj.pixelshader("BlursMix","object",{"cache:blurred", "cache:Crossblurred", "cache:Coronablurred"},{rBlur/100, rCross/100, rCorona/10000, noiseSize, noiseValue/100, seed, noiseSpeed},"copy","clip")
 obj.copybuffer("cache:blurResult","object") --cache:blurResult::ブラー結果まとめ
 
 
