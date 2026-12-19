@@ -18,7 +18,8 @@
 --track@chromaGlowR:光色収差R,0,100,100,0.01;
 --track@chromaGlowG:光色収差G,0,100,100,0.01;
 --track@chromaGlowB:光色収差B,0,100,100,0.01;
---select@pixelChroma:中央色収差, 青赤=0, 赤緑=1, 緑青=2
+--select@pixelChromaMode:中央色収差モード, 青赤=0, 緑赤=1, 青緑=2
+--track@pixelChroma:中央色収差,-50,50,0,0.01;
 --group:ブラー
 --track@radius:半径,0,50,7.0,0.1
 --track@quality:ブラー品質,0,3,2,1
@@ -127,7 +128,33 @@ float4 MaskFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
     return float4(result*rgba.a, rgba.a);
 }
 ]]
+--中央色収差
+--[[pixelshader@chromaAberration:
+Texture2D tempbuffer : register(t0);
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float cA;   //0.95 ~ 1.05を想定
+    float mode; //中央色収差モード, 青赤=0, 緑赤=1, 青緑=2
+};
+float2 zoom(float2 uv, float2 anchor, float scale){
+    return anchor + (uv - anchor )* scale;
+}
+float4 MaskFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
+    float2 uv_r = uv;
+    float2 uv_g = uv;
+    float2 uv_b = uv;
+    float2 center = (0.5, 0.5);
+    if(length(uv-0.5)< 1e-6)return tempbuffer.Sample(sampler0, uv);
+    float2 uvIn = zoom(uv, center, scale);
+    float2 uvOut = zoom(uv, center, 1/scale);
+    float2 r = tempbuffer.Sample(sampler0, uv_r).ra;
+    float2 g = tempbuffer.Sample(sampler0, uv_g).ga;
+    float2 b = tempbuffer.Sample(sampler0, uv_b).ba;
+    float a = max(r.a,max(g.a, b.a));
 
+    return float4(r.r, g.g, b.b, a);
+}
+]]
 --ブラー
 --[[pixelshader@CauchyBlur:
 Texture2D tempbuffer : register(t0);
@@ -275,7 +302,7 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         float2 angles = float2(cos(angle_rad + angle_plus * i), sin(angle_rad + angle_plus * i));
             // チャンネル別の半径（正: Rが外側まで / 負: Bが外側まで）
         float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
-        float3 radiusRGB = radius_biim * float3(1.0 + ad, 1.0, 1.0 - ad);
+        float3 radiusRGB = radius_biim * float3((1.0 + ad)*cR, 1.0*cG, (1.0 - ad)*cB);
         float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
         float  rMax  = max(radiusRGB.r, radiusRGB.b);
         float sibori = test * test;
@@ -431,7 +458,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
 
 
     float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
-    float3 radiusRGB = radius * float3(1.0 + ad, 1.0, 1.0 - ad);
+    float3 radiusRGB = radius * float3((1.0 + ad)*cR, 1.0*cG, (1.0 - ad)*cB);
     float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
     float  rMax  = max(radiusRGB.r, radiusRGB.b);
 
