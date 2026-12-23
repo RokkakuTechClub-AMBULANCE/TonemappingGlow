@@ -539,7 +539,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         avgLum = max(avgLum, 0.0001);
 
     //露出補正　Reinhard式キー値
-        float exposure = middleGrey / avgLum;
+        float exposure = middleGrey / max(avgLum, 1e-5);
         float3 exposed = hdr * exposure;
         float3 tonemapped = ToneMap(exposed, whitePoint, MappingBlend);
         float3 tonemapped2 = ToneMap2(tonemapped,whitePoint, MappingBlend2);
