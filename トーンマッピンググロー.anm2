@@ -7,6 +7,9 @@
 --track@bias:彩度の影響,-100,100,0,0.1
 --check@gammaCorrection:ガンマ補正,0
 --track@gamma:光の急峻さ,0.2,3,2.3,0.01
+--track@seed:シード値,0,100,0,0.01
+--label:効果
+--track@imageQuality:画質(取扱注意),1,5,1,1
 --track@noiseSize:ノイズ粒サイズ,1,3;
 --track@noiseValue:ノイズ,0,100,0,0.1;
 --track@noiseSpeed:ノイズ速度,0,10,0,0.1;
@@ -497,24 +500,18 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
 
     //余裕があれば他のカーブも入れたい
     float3 ToneMap(float3 color, float whitePoint, float blend){
-        
             float3 mapped = HableCurve(color);
             float3 white =  HableCurve(float3(whitePoint,whitePoint,whitePoint));
             float3 result = mapped / white;
             return lerp(color, result, blend);   
     }
+    
     float3 ToneMap2(float3 color,float whitePoint, float blend){
-            float lum_origin = dot(color, float3(0.2126, 0.7152, 0.0722));
-            float lum = lum_origin * (11.2/2.0);
-            const float A = 0.15; // Shoulder Strength
-            const float B = 0.50; // Linear Strength
-            const float C = 0.10; // Linear Angle
-            const float D = 0.20; // Toe Strength
-            const float E = 0.02; // Toe Numerator
-            const float F = 0.30; // Toe Denominator
-            float mappedLum = ((lum*(A*lum+C*B)+D*E) / (lum*(A*lum+B)+D*F)) - E/F;
-            float whiteScale = ((whitePoint*(A*whitePoint+C*B)+D*E) / (whitePoint*(A*whitePoint+B)+D*F)) - E/F;
-            float3 result = color *(mappedLum / whiteScale);
+            float lum = Luminance(color);
+            float mappedLum = HableCurve(lum).x;
+            float whiteScale = HableCurve(whitePoint).x;
+            float m = mappedLum / whiteScale;
+            float3 result = color *(m / max(lum, 1e-5));
             return lerp(color,result, blend);
     }
     float4 ToneMapping(float4 pos : SV_Position): SV_Target{
@@ -753,7 +750,7 @@ if mode == 0 then
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:OriginColorAve","object") --cache:OriginColorAve::元画像の色の平均
-    obj.copybuffer("object","cache:blurred") --同様にブラー後の画像でも平均化する
+    obj.copybuffer("object","cache:blurResult") --同様にブラー後の画像でも平均化する
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
