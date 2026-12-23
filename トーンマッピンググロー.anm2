@@ -511,8 +511,9 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
             float mappedLum = HableCurve(lum).x;
             float whiteScale = HableCurve(whitePoint).x;
             float m = mappedLum / whiteScale;
-            float3 result = color *(m / max(lum, 1e-5));
+            float3 result = m * color / max(lum, 1e-5);    //輝度で割って正規化(そのピクセルの輝度を1とした上で全体の)している
             return lerp(color,result, blend);
+            
     }
     float4 ToneMapping(float4 pos : SV_Position): SV_Target{
         uint w, h;
