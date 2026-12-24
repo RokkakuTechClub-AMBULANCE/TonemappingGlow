@@ -22,8 +22,8 @@
 --select@pixelChromaMode:中央色収差モード, 青赤=0, 緑赤=1, 青緑=2
 --track@pixelChroma:中央色収差,-50,50,0,0.01;
 --group:ブラー
---track@radius:半径,0,50,7.0,0.1
---track@quality:ブラー品質,0,3,2,1
+--track@radius:半径,0,200,30.0,0.1
+--select@quality:ブラー品質, 普通=0, 高品質=2
 --track@angle:角度,-360,360,0,0.1
 --group:クロスブラー
 --track@radius_cross:半径_クロスブラー,0,500,1,1
@@ -171,62 +171,70 @@ float4 chromaAberration(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Targ
 }
 ]]
 --ブラー
---[[pixelshader@CauchyBlur:
+--[[pixelshader@GaussBlur1D:
 Texture2D tempbuffer : register(t0);
 SamplerState sampler0 : register(s0);
 cbuffer constant0 : register(b0){
-    float radius;
-    float angle;
+    float sigma;          // バッファ上のピクセル単位
+    float dirX;
+    float dirY;
     float chroma;
     float cR;
     float cG;
     float cB;
 };
-float4 CauchyBlur(float4 pos : SV_Position) : SV_Target{
+float4 GaussBlur1D(float4 pos : SV_Position) : SV_Target{
     uint w, h;
     tempbuffer.GetDimensions(w, h);
-    float2 texelSize = float2(1.0 / w, 1.0 / h);
-    float2 uv = pos.xy * texelSize;
+    float2 texel = float2(1.0 / w, 1.0 / h);
+    float2 uv = pos.xy * texel;
+    if(sigma <= 0.0) return tempbuffer.Sample(sampler0, uv);
 
-    if(radius == 0) return tempbuffer.Sample(sampler0, uv);
-
-    // チャンネル別の半径（正: Rが外側まで / 負: Bが外側まで）
-    float ad = clamp(chroma, -0.9, 0.9);                    // B か R の半径が 0 以下にならないように
-    float3 radiusRGB = radius * float3((1.0 + ad)*cR, 1.0*cG, (1.0 - ad)*cB);
-    float3 invR2 = 1.0 / (radiusRGB * radiusRGB);           // ループ外で割り算を済ませる
-    float  rMax  = max(max(radiusRGB.r, radiusRGB.b), radiusRGB.g);
-
-    // サンプル数は一番広いチャンネルに合わせる
-    int samples = clamp((int)(rMax * 6.0), 32, 256);
-
-    float rad = angle / 180.0 * 3.1415926;
-    float2 dir = float2(cos(rad), sin(rad));
+    float  ad   = clamp(chroma, -0.9, 0.9);
+    float3 sig  = max(sigma * float3((1.0 + ad) * cR, cG, (1.0 - ad) * cB), 1e-3);
+    float3 k    = 0.5 / (sig * sig);                    // exp(-i² / 2σ²) の係数
+    float  sMax = max(sig.r, max(sig.g, sig.b));
+    float  kA   = 0.5 / (sMax * sMax);                  // アルファは一番広いチャンネルで
+    int    n    = (int)ceil(3.0 * sMax);                // ±3σ まで
+    float2 stepUV = float2(dirX, dirY) * texel;
 
     float3 sumRGB = 0;  float3 totalW = 0;
     float  sumA   = 0;  float  totalA = 0;
-
-    for(int i = -samples; i <= samples; i++){
-        float2 sampleUV = uv + i * dir * texelSize;
-        float inside = (all(sampleUV >= 0.0) && all(sampleUV <= 1.0)) ? 1.0 : 0.0;
-        float4 c = tempbuffer.Sample(sampler0, sampleUV);   // 読み込みは1回
-
+    for(int i = -n; i <= n; i++){
+        float2 suv = uv + i * stepUV;
+        float inside = (all(suv >= 0.0) && all(suv <= 1.0)) ? 1.0 : 0.0;
+        float4 c = tempbuffer.Sample(sampler0, suv);
         float  i2 = (float)(i * i);
-        float3 rs = rsqrt(i2 * invR2 + 1.0);                // 1/sqrt(dist² + 1)
-        float3 wv = rs * rs * rs * inside;                  // (dist²+1)^-1.5 をチャンネル別に
-
-        sumRGB += c.rgb * wv;
-        totalW += wv;
-
-        // アルファは一番広いチャンネルの重みでぼかす
-        float wA = (ad >= 0) ? wv.r : wv.b;
-        sumA   += c.a * wA;
-        totalA += wA;
+        float3 wv = exp(-i2 * k) * inside;
+        float  wA = exp(-i2 * kA) * inside;
+        sumRGB += c.rgb * wv;  totalW += wv;
+        sumA   += c.a   * wA;  totalA += wA;
     }
-
     float3 rgb = sumRGB / max(totalW, 1e-6);
     float  a   = sumA   / max(totalA, 1e-6);
-    a = max(a, max(rgb.r, max(rgb.g, rgb.b)));              // プリマルチプライドの rgb ≦ a を保つ
+    a = max(a, max(rgb.r, max(rgb.g, rgb.b)));
     return float4(rgb, a);
+}
+]]
+
+--[[pixelshader@AddScaled:
+Texture2D acc   : register(t0);   // 足し合わせ先（等倍）
+Texture2D stage : register(t1);   // この段の結果（縮小されたまま）
+SamplerState sampler0 : register(s0);
+cbuffer constant0 : register(b0){
+    float weight;
+    float first;
+};
+float4 AddScaled(float4 pos : SV_Position) : SV_Target{
+    uint w, h;
+    acc.GetDimensions(w, h);
+    float2 uv = pos.xy / float2(w, h);
+    float4 s = stage.Sample(sampler0, uv) * weight;   // バイリニアで自然に拡大される
+    if(first > 0.5) return s;
+    float4 a = acc.Sample(sampler0, uv);
+    float3 rgb = a.rgb + s.rgb;
+    float  al  = 1.0 - (1.0 - a.a) * (1.0 - s.a);
+    return float4(rgb, max(al, max(rgb.r, max(rgb.g, rgb.b))));
 }
 ]]
 
@@ -750,29 +758,9 @@ if gammaCorrection > 0.5 then
     r, g, b = r * 255, g * 255, b * 255
 end
 
---コーシーブラーは各角度に多重でかけて疑似円形を取った時にブラー半径が低いと星形のギザギザができる
---それに対抗するためにブラー半径が小さい時にはブラーをかける回数を増やす
-local Quality = quality
-local Radius = radius
-if radius<5.0 then
-    Quality = 2.0 * Quality
-    Radius = Radius * 0.75
-    if radius<1.5 then
-        Quality = 2.0 * Quality
-        Radius = Radius * 0.75
-    end
-end
 
-local CrossQuality = quality
+
 local BlurforCrossRadius = radius_forC
-if radius_forC<5.0 then
-    CrossQuality = 2.0 * CrossQuality
-    BlurforCrossRadius = BlurforCrossRadius * 0.75
-    if radius_forC<1.5 then
-        CrossQuality = 2.0 * CrossQuality
-        BlurforCrossRadius = BlurforCrossRadius * 0.75
-    end
-end
 
 --縦横比用
 local Xsize = 100
@@ -803,20 +791,51 @@ if gammaCorrection > 0.5 then
 end
 
 
---普通のコーシーブラー用
-obj.copybuffer("cache:original","object") --cache:original::元画像
+-- 段の設定 { σ（コーシーの幅 s に対する倍率）, 混合比 }
+local stages4 = { {0.74,0.42}, {1.85,0.35}, {4.6,0.15}, {11.5,0.08} }
+local stages5 = { {0.61,0.28}, {1.32,0.35}, {2.86,0.22}, {6.18,0.09}, {13.3,0.06} }
+local stages = (quality >= 2) and stages5 or stages4
+
+local cr, cg, cb = chromaGlowR/100, chromaGlowG/100, chromaGlowB/100
+local ch = chroma/100
+
+--普通のブラー用
+obj.copybuffer("cache:original","object")
 obj.effect("リサイズ","X",Xsize,"Y",Ysize)
 obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
---ここの拡大を
-obj.effect("リサイズ","拡大率",100/second)
-Radius = Radius / second
-for i=1, Quality+2 do
-    obj.pixelshader("CauchyBlur","object",{"object"},{Radius, angle + i*(180/(Quality+2)), chroma/100, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clip")
+obj.effect("リサイズ","拡大率", 100/second)
+obj.copybuffer("cache:blurAcc","object")   -- 足し合わせ先（等倍）。1段目で上書きされる
+obj.copybuffer("cache:blurSrc","object")   -- 光源（段が進むごとに縮小していく）
+local Radius = radius / second
+local curDown = 1
+for k, st in ipairs(stages) do
+    local sigma = Radius * st[1]                     -- 等倍での σ（px）
+    local down = 1
+    while sigma / down > 4 do down = down * 2 end    -- バッファ上の σ を 4px 以下に収める
+
+    -- 光源を前の段から半分ずつ縮小（一気に縮めるとちらつくため）
+    obj.copybuffer("object","cache:blurSrc")
+    while curDown < down do
+        obj.effect("リサイズ","拡大率",50)
+        curDown = curDown * 2
+    end
+    obj.copybuffer("cache:blurSrc","object")
+
+    -- 縦横に分けたガウシアン
+    local S = sigma / down
+    obj.pixelshader("GaussBlur1D","object",{"object"},{S, 1, 0, ch, cr, cg, cb},"copy","clip")
+    obj.pixelshader("GaussBlur1D","object",{"object"},{S, 0, 1, ch, cr, cg, cb},"copy","clip")
+    obj.copybuffer("cache:blurStage","object")
+
+    -- 等倍の足し合わせ先に加算
+    obj.copybuffer("object","cache:blurAcc")
+    obj.pixelshader("AddScaled","object",{"object","cache:blurStage"},{st[2], (k == 1) and 1 or 0},"copy","clip")
+    obj.copybuffer("cache:blurAcc","object")
 end
-obj.effect("リサイズ","拡大率",100*second)
+obj.effect("リサイズ","拡大率", 100*second)
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
-obj.copybuffer("cache:blurred","object") --cache:blurred::閾値処理後のぼかしが終わった後
+obj.copybuffer("cache:blurred","object")
 
 
 --クロスブラー用　基本マスクを厳しくしている trhCrossがマイナスの時は緩くなる
@@ -830,9 +849,8 @@ obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pi
 obj.effect("リサイズ","拡大率", 100/second)
 Radius = radius_cross / second
 obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test, chroma/100, clossMode, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clamp")
-for i=1, CrossQuality+2 do
-    obj.pixelshader("CauchyBlur","object",{"object"},{BlurforCrossRadius, angle + i*(180/(CrossQuality+2)), chroma/100, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clip")
-end
+    obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 1, 0, ch, cr, cg, cb},"copy","clip")
+    obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 0, 1, ch, cr, cg, cb},"copy","clip")
 obj.effect("リサイズ","拡大率", 100*second)
 obj.effect("リサイズ","X",Xresize,"Y",Yresize)
 obj.copybuffer("cache:Crossblurred", "object") --cache:Crossblurred::クロスブラー後
