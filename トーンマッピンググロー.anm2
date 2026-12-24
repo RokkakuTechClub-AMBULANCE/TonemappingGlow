@@ -44,8 +44,8 @@
 --track@rBlur:ブラー成分,0,100,50,0.1
 --track@rCross:クロス比率,0,100,25,0.1
 --track@rCorona:コロナ比率,0,100,25,0.1
---track@MappingBlend:トーンマップ1,0,100,10,0.1
---track@MappingBlend2:トーンマップ2,0,100,10,0.1
+--track@MappingBlend:トーンマップ比率,0,100,10,0.1
+--track@MappingBlend2:トーンマップ彩度,0,100,50,0.1
 --group:光の色
 --color@col:根本の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
@@ -542,9 +542,10 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float exposure = middleGrey / max(avgLum, 1e-5);
         float3 exposed = hdr * exposure;
         float3 tonemapped = ToneMap(exposed, whitePoint, MappingBlend);
-        float3 tonemapped2 = ToneMap2(tonemapped,whitePoint, MappingBlend2);
+        float3 tonemapped2 = ToneMap2(exposed,whitePoint, MappingBlend);
+        float3 tonemapSelect = lerp(tonemapped, tonemapped2, MappingBlend2);
 
-        return float4(clamp(tonemapped2, 0.0, 1.0), Origin.a);
+        return float4(clamp(tonemapSelect, 0.0, 1.0), Origin.a);
     }
 ]]
 -- RGB → HSV
