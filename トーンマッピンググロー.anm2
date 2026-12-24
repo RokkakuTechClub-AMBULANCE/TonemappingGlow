@@ -46,6 +46,7 @@
 --track@rCorona:コロナ比率,0,100,25,0.1
 --track@MappingBlend:トーンマップ比率,0,100,10,0.1
 --track@MappingBlend2:トーンマップ彩度,0,100,50,0.1
+--track@adapt:自動露出の効き,0,100
 --group:光の色
 --color@col:根本の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
@@ -476,6 +477,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
     Texture2D BlurredColorAve : register(t3);
 
     SamplerState sampler0 : register(s0);
+
     cbuffer constant0 : register(b0){
         float glowStrength;
         float middleGrey;
@@ -483,6 +485,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float MappingBlend2;
         float MappingMode;
     };
+
     float Luminance(float3 color){
         return dot(color, float3(0.2126, 0.7152, 0.0722));
     }
@@ -533,10 +536,12 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         else hdr = Origin.rgb + Glow * glowStrength * pow(max((1 - Origin.rgb),0),MappingMode);
 
     //シーン全体の輝度を測る
-        float avgLumSrc = Luminance(AveOrigin.rgb);
-        float avgLumGlow = Luminance(AveGlow.rgb);
-        float avgLum = avgLumSrc + avgLumGlow;
-        avgLum = max(avgLum, 0.0001);
+        float avgLum = max(Luminance(AveOrigin.rgb), 0.01);
+        //昔はこのように行っていた
+        //float avgLumSrc = max(Luminance(AveOrigin.rgb), 0.01);
+        //float avgLumGlow = Luminance(AveGlow.rgb);
+        //float avgLum = avgLumSrc + avgLumGlow;
+        //avgLum = max(avgLum, 0.0001);
 
     //露出補正　Reinhard式キー値
         float exposure = middleGrey / max(avgLum, 1e-5);
