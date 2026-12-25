@@ -1,7 +1,5 @@
 --label:光効果
 --select@mode:モード, レイヤーにグロー効果=0, フレームバッファにレイヤーのグローを合成=1, 閾値検出結果表示=2, 検出後ブラー表示=3
---track@exposure:露出_光のみ,0,100,25.0,0.1
---track@middleGrey:露出_全体,0,100,50.0,0.1
 --track@threshold:マスク,0,100,30,0.1
 --track@smoothness:マスクの滑らかさ,0,100,20,0.1
 --track@bias:彩度の影響,-100,100,0,0.1
@@ -47,13 +45,14 @@
 --track@contrast:コントラスト,0,3,1.0,0.01
 --group:トーンマップ
 --track@MappingMode:元画像の明度で減量,0.0, 2.0, 0.0, 0.01
---track@glowStrength:合成調整_グロー強度,0.5,9,2.00,0.01
+--track@glowStrength:合成調整_グロー強度,0.01,100,10.00,0.01
 --track@rBlur:ブラー成分,0,100,50,0.1
 --track@rCross:クロス比率,0,100,25,0.1
 --track@rCorona:コロナ比率,0,100,25,0.1
 --track@MappingBlend:トーンマップ比率,0,100,10,0.1
 --track@MappingBlend2:トーンマップ彩度,0,100,50,0.1
 --track@adapt:自動露出の効き,0,100,100,0.1
+--track@evComp:露出補正,-5,5,0,0.1
 --group:光の色
 --color@col:光の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
@@ -104,7 +103,6 @@ float4 gammaFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
 Texture2D tempbuffer : register(t0);
 SamplerState sampler0 : register(s0);
 cbuffer constant0 : register(b0){
-    float exposure; //NEW トーンマッピング用　上げ過ぎると明るすぎる
     float threshold;
     float smoothness;
     float gamma;
@@ -126,10 +124,9 @@ float4 MaskFilter(float4 pos : SV_Position, float2 uv : TEXCOORD): SV_Target{
     float glowStrength = exp(k * gamma ) - 1.0;
 
     float3 hdr = rgba.rgb * glowStrength;
-    float3 exposed = hdr * exposure;
 
     float3 col = float3(r,g,b);
-    float3 result = exposed * col;
+    float3 result = hdr * col;
     return float4(result*rgba.a, rgba.a);
 }
 ]]
@@ -609,6 +606,8 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float MappingBlend;
         float MappingBlend2;
         float MappingMode;
+        float adapt;
+        float evComp;
     };
 
     float Luminance(float3 color){
@@ -662,14 +661,17 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
 
     //シーン全体の輝度を測る
         float avgLum = max(Luminance(AveOrigin.rgb), 0.01);
-        //昔はこのように行っていた
+        float ev = log2(middleGrey / avgLum);
+        ev = adapt * ev;
+        float exposure = exp2(ev);
+
+        //昔はこのように行っていた 光の分まで入れていた形となる
         //float avgLumSrc = max(Luminance(AveOrigin.rgb), 0.01);
         //float avgLumGlow = Luminance(AveGlow.rgb);
         //float avgLum = avgLumSrc + avgLumGlow;
         //avgLum = max(avgLum, 0.0001);
 
     //露出補正　Reinhard式キー値
-        float exposure = middleGrey / max(avgLum, 1e-5);
         float3 exposed = hdr * exposure;
         float3 tonemapped = ToneMap(exposed, whitePoint, MappingBlend);
         float3 tonemapped2 = ToneMap2(exposed,whitePoint, MappingBlend);
@@ -804,10 +806,12 @@ local stages = STAGES[math.floor(quality)]
 local cr, cg, cb = chromaGlowR/100, chromaGlowG/100, chromaGlowB/100
 local ch = chroma/100
 
+local middleGrey = 0.5
+
 --普通のブラー用
 obj.copybuffer("cache:original","object")
 obj.effect("リサイズ","X",Xsize,"Y",Ysize)
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.pixelshader("MaskFilter","object",{"object"},{threshold / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
 obj.effect("リサイズ","拡大率", 100/second)
 obj.copybuffer("cache:blurAcc","object")   -- 足し合わせ先（等倍）。1段目で上書きされる
@@ -849,7 +853,7 @@ obj.copybuffer("cache:blurred","object")
 local CrossTrh = 100 - trhCross * (1 - threshold/100)
 obj.copybuffer("object","cache:original")
 obj.effect("リサイズ","X",Xsize,"Y",Ysize)
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CrossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.pixelshader("MaskFilter","object",{"object"},{CrossTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
 obj.effect("リサイズ","拡大率", 100/second)
 Radius = radius_cross / second
@@ -868,7 +872,7 @@ obj.copybuffer("cache:FBM","object")
 local CoronaTrh = 100 - trhCorona * (1 - threshold/100)
 obj.copybuffer("object","cache:original")
 obj.effect("リサイズ","X",Xsize,"Y",Ysize)
-obj.pixelshader("MaskFilter","object",{"object"},{exposure / 100, CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
+obj.pixelshader("MaskFilter","object",{"object"},{CoronaTrh / 100, smoothness / 100, gamma, bias, r/255, g/255, b/255},"copy","clip")
 
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
 
@@ -929,7 +933,7 @@ elseif mode == 1 then
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.load("framebuffer")
-    obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey/100,MappingBlend/100, MappingBlend2/100, MappingMode} ,"copy","clamp")
+    obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey,MappingBlend/100, MappingBlend2/100, MappingMode, adapt/100, evComp} ,"copy","clamp")
 end
 
 if gammaCorrection > 0.5 then
