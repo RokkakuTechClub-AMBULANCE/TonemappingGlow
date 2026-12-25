@@ -7,6 +7,9 @@
 --track@bias:彩度の影響,-100,100,0,0.1
 --check@gammaCorrection:ガンマ補正,0
 --track@gamma:光の急峻さ,0.2,3,2.3,0.01
+--track@seed:シード値,0,100,0,0.01
+--label:効果
+--track@imageQuality:画質(取扱注意),1,5,1,1
 --track@noiseSize:ノイズ粒サイズ,1,3;
 --track@noiseValue:ノイズ,0,100,0,0.1;
 --track@noiseSpeed:ノイズ速度,0,10,0,0.1;
@@ -41,8 +44,9 @@
 --track@rBlur:ブラー成分,0,100,50,0.1
 --track@rCross:クロス比率,0,100,25,0.1
 --track@rCorona:コロナ比率,0,100,25,0.1
---track@MappingBlend:トーンマップ1,0,100,10,0.1
---track@MappingBlend2:トーンマップ2,0,100,10,0.1
+--track@MappingBlend:トーンマップ比率,0,100,10,0.1
+--track@MappingBlend2:トーンマップ彩度,0,100,50,0.1
+--track@adapt:自動露出の効き,0,100
 --group:光の色
 --color@col:根本の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
@@ -473,6 +477,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
     Texture2D BlurredColorAve : register(t3);
 
     SamplerState sampler0 : register(s0);
+
     cbuffer constant0 : register(b0){
         float glowStrength;
         float middleGrey;
@@ -480,6 +485,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float MappingBlend2;
         float MappingMode;
     };
+
     float Luminance(float3 color){
         return dot(color, float3(0.2126, 0.7152, 0.0722));
     }
@@ -497,25 +503,20 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
 
     //余裕があれば他のカーブも入れたい
     float3 ToneMap(float3 color, float whitePoint, float blend){
-        
             float3 mapped = HableCurve(color);
             float3 white =  HableCurve(float3(whitePoint,whitePoint,whitePoint));
             float3 result = mapped / white;
             return lerp(color, result, blend);   
     }
+    
     float3 ToneMap2(float3 color,float whitePoint, float blend){
-            float lum_origin = dot(color, float3(0.2126, 0.7152, 0.0722));
-            float lum = lum_origin * (11.2/2.0);
-            const float A = 0.15; // Shoulder Strength
-            const float B = 0.50; // Linear Strength
-            const float C = 0.10; // Linear Angle
-            const float D = 0.20; // Toe Strength
-            const float E = 0.02; // Toe Numerator
-            const float F = 0.30; // Toe Denominator
-            float mappedLum = ((lum*(A*lum+C*B)+D*E) / (lum*(A*lum+B)+D*F)) - E/F;
-            float whiteScale = ((whitePoint*(A*whitePoint+C*B)+D*E) / (whitePoint*(A*whitePoint+B)+D*F)) - E/F;
-            float3 result = color *(mappedLum / whiteScale);
+            float lum = Luminance(color);
+            float mappedLum = HableCurve(lum).x;
+            float whiteScale = HableCurve(whitePoint).x;
+            float m = mappedLum / whiteScale;
+            float3 result = m * color / max(lum, 1e-5);    //輝度で割って正規化(そのピクセルの輝度を1とした上で全体の)している
             return lerp(color,result, blend);
+            
     }
     float4 ToneMapping(float4 pos : SV_Position): SV_Target{
         uint w, h;
@@ -535,18 +536,21 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         else hdr = Origin.rgb + Glow * glowStrength * pow(max((1 - Origin.rgb),0),MappingMode);
 
     //シーン全体の輝度を測る
-        float avgLumSrc = Luminance(AveOrigin.rgb);
-        float avgLumGlow = Luminance(AveGlow.rgb);
-        float avgLum = avgLumSrc + avgLumGlow;
-        avgLum = max(avgLum, 0.0001);
+        float avgLum = max(Luminance(AveOrigin.rgb), 0.01);
+        //昔はこのように行っていた
+        //float avgLumSrc = max(Luminance(AveOrigin.rgb), 0.01);
+        //float avgLumGlow = Luminance(AveGlow.rgb);
+        //float avgLum = avgLumSrc + avgLumGlow;
+        //avgLum = max(avgLum, 0.0001);
 
     //露出補正　Reinhard式キー値
-        float exposure = middleGrey / avgLum;
+        float exposure = middleGrey / max(avgLum, 1e-5);
         float3 exposed = hdr * exposure;
         float3 tonemapped = ToneMap(exposed, whitePoint, MappingBlend);
-        float3 tonemapped2 = ToneMap2(tonemapped,whitePoint, MappingBlend2);
+        float3 tonemapped2 = ToneMap2(exposed,whitePoint, MappingBlend);
+        float3 tonemapSelect = lerp(tonemapped, tonemapped2, MappingBlend2);
 
-        return float4(clamp(tonemapped2, 0.0, 1.0), Origin.a);
+        return float4(clamp(tonemapSelect, 0.0, 1.0), Origin.a);
     }
 ]]
 -- RGB → HSV
@@ -753,7 +757,7 @@ if mode == 0 then
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:OriginColorAve","object") --cache:OriginColorAve::元画像の色の平均
-    obj.copybuffer("object","cache:blurred") --同様にブラー後の画像でも平均化する
+    obj.copybuffer("object","cache:blurResult") --同様にブラー後の画像でも平均化する
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
