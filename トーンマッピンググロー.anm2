@@ -52,7 +52,7 @@
 --track@MappingBlend:トーンマップ比率,0,100,10,0.1
 --track@MappingBlend2:トーンマップ彩度,0,100,50,0.1
 --track@adapt:自動露出の効き,0,100,100,0.1
---track@evComp:露出補正,-5,5,0,0.1
+--track@evComp:露出補正,-4,4,0,0.1
 --group:光の色
 --color@col:光の色,0xffffff
 --track@hueShift:色相_時間制御用,-360,360,0,0.1
@@ -607,6 +607,7 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float MappingBlend2;
         float MappingMode;
         float adapt;
+        float maxEV;
         float evComp;
     };
 
@@ -663,6 +664,8 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float avgLum = max(Luminance(AveOrigin.rgb), 0.01);
         float ev = log2(middleGrey / avgLum);
         ev = adapt * ev;
+        ev = maxEV * tanh(ev / maxEV);
+        ev += evComp;
         float exposure = exp2(ev);
 
         //昔はこのように行っていた 光の分まで入れていた形となる
@@ -806,6 +809,8 @@ local stages = STAGES[math.floor(quality)]
 local cr, cg, cb = chromaGlowR/100, chromaGlowG/100, chromaGlowB/100
 local ch = chroma/100
 
+--昔のmiddleGreyの名残　基準の明るさ
+local maxEV = 4.0
 local middleGrey = 0.5
 
 --普通のブラー用
@@ -933,7 +938,7 @@ elseif mode == 1 then
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.load("framebuffer")
-    obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey,MappingBlend/100, MappingBlend2/100, MappingMode, adapt/100, evComp} ,"copy","clamp")
+    obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey,MappingBlend/100, MappingBlend2/100, MappingMode, adapt/100, maxEV, evComp} ,"copy","clamp")
 end
 
 if gammaCorrection > 0.5 then
