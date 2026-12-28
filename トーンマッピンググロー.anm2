@@ -226,12 +226,7 @@ float4 AddScaled(float4 pos : SV_Position) : SV_Target{
     uint w, h;
     acc.GetDimensions(w, h);
     float2 uv = pos.xy / float2(w, h);
-
-    uint sw, sh;
-    stage.GetDimensions(sw, sh);
-    float2 hs = 0.5 / float2(sw, sh);                              // 縮小バッファの半テクセル
-    float4 s = stage.Sample(sampler0, clamp(uv, hs, 1.0 - hs)) * weight;
-
+    float4 s = stage.Sample(sampler0, uv) * weight;   // バイリニアで自然に拡大される
     if(first > 0.5) return s;
     float4 a = acc.Sample(sampler0, uv);
     float3 rgb = a.rgb + s.rgb;
