@@ -6,14 +6,14 @@
 --check@gammaCorrection:ガンマ補正,0
 --track@gamma:光の急峻さ,0.2,3,2.3,0.01
 --track@seed:シード値,0,100,0,0.01
---label:効果
+--group:効果
 --track@imageQuality:画質(取扱注意),1,5,1,1
 --track@noiseSize:ノイズ粒サイズ,1,3;
 --track@noiseValue:ノイズ,0,100,0,0.1;
 --track@noiseSpeed:ノイズ速度,0,10,0,0.1;
 --track@aspect:縦長<->横長,-5,5,0,0.01
 --track@chroma:色にじみ,-10,10,5,0.01
---label:色収差
+--group:色収差
 --track@chromaGlowR:光色収差R,0,100,100,0.01;
 --track@chromaGlowG:光色収差G,0,100,100,0.01;
 --track@chromaGlowB:光色収差B,0,100,100,0.01;
@@ -226,7 +226,12 @@ float4 AddScaled(float4 pos : SV_Position) : SV_Target{
     uint w, h;
     acc.GetDimensions(w, h);
     float2 uv = pos.xy / float2(w, h);
-    float4 s = stage.Sample(sampler0, uv) * weight;   // バイリニアで自然に拡大される
+
+    uint sw, sh;
+    stage.GetDimensions(sw, sh);
+    float2 hs = 0.5 / float2(sw, sh);                              // 縮小バッファの半テクセル
+    float4 s = stage.Sample(sampler0, clamp(uv, hs, 1.0 - hs)) * weight;
+
     if(first > 0.5) return s;
     float4 a = acc.Sample(sampler0, uv);
     float3 rgb = a.rgb + s.rgb;
@@ -648,8 +653,8 @@ float4 CauchyFBMBlur(float4 pos : SV_Position): SV_Target{
         float2 uv = pos.xy * texelSize;
         float4 Origin = origin.Sample(sampler0,uv);
         float3 Glow = blurred.Sample(sampler0, uv).rgb;
-        float4 AveOrigin = OriginColorAve.Sample(sampler0,uv);
-        float4 AveGlow = BlurredColorAve.Sample(sampler0,uv);
+        float4 AveOrigin = OriginColorAve.Sample(sampler0,float2(0.5,0.5));
+        float4 AveGlow = BlurredColorAve.Sample(sampler0,float2(0.5, 0.5));
 
         float whitePoint = 11.2;
 
@@ -912,11 +917,9 @@ if mode == 0 then
     local w = obj.w
     local h = obj.h
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
-    obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:OriginColorAve","object") --cache:OriginColorAve::元画像の色の平均
     obj.copybuffer("object","cache:blurResult") --同様にブラー後の画像でも平均化する
     obj.effect("リサイズ","拡大率",1,"ピクセル数でサイズ指定",1)
-    obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.copybuffer("object","cache:original")
     obj.pixelshader("ToneMapping","object",{"cache:original","cache:blurResult","cache:OriginColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey,MappingBlend/100, MappingBlend2/100, MappingMode, adapt/100, maxEV, evComp} ,"copy","clamp")
