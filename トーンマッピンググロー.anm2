@@ -790,6 +790,7 @@ third = 5/ImageQuality
 --展望　裾野の減衰=実質的なグローの光度みたいなものかも知れない　もう一度挙動を考え直して使用感を通常のブラーのグローと同じようなものに直す
 --具体的にはガンマ補正有りと無しで使用感が違いすぎる
 obj.effect("オフスクリーン描画")
+obj.effect("領域拡張","上",100,"下",100,"左",100,"右",100)  --ブラーが画面端で表示バグを起こすのを防止する処理
 if gammaCorrection > 0.5 then
     obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
 end
