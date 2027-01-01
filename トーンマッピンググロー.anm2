@@ -226,12 +226,7 @@ float4 AddScaled(float4 pos : SV_Position) : SV_Target{
     uint w, h;
     acc.GetDimensions(w, h);
     float2 uv = pos.xy / float2(w, h);
-
-    uint sw, sh;
-    stage.GetDimensions(sw, sh);
-    float2 hs = 0.5 / float2(sw, sh);                              // 縮小バッファの半テクセル
-    float4 s = stage.Sample(sampler0, clamp(uv, hs, 1.0 - hs)) * weight;
-
+    float4 s = stage.Sample(sampler0, uv) * weight;   // バイリニアで自然に拡大される
     if(first > 0.5) return s;
     float4 a = acc.Sample(sampler0, uv);
     float3 rgb = a.rgb + s.rgb;
@@ -378,7 +373,7 @@ float4 CauchyCrossBlur(float4 pos : SV_Position): SV_Target{
         float4 resultCore = sampleMax * radius_core / 5.0;
         result = 1.0 - max((1.0 - result), 0) * max((1.0 - resultCore), 0);
     }
-    result.rgb *= (1 / 10);
+    result.rgb *= 0.1;
 
     return result;
 }
@@ -795,6 +790,7 @@ third = 5/ImageQuality
 --展望　裾野の減衰=実質的なグローの光度みたいなものかも知れない　もう一度挙動を考え直して使用感を通常のブラーのグローと同じようなものに直す
 --具体的にはガンマ補正有りと無しで使用感が違いすぎる
 obj.effect("オフスクリーン描画")
+obj.effect("領域拡張","上",100,"下",100,"左",100,"右",100)  --ブラーが画面端で表示バグを起こすのを防止する処理
 if gammaCorrection > 0.5 then
     obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
 end
@@ -865,7 +861,7 @@ obj.pixelshader("MaskFilter","object",{"object"},{CrossTrh / 100, smoothness / 1
 obj.pixelshader("chromaAberration","object",{"object"},{pixelChroma/1000+1.0, pixelChromaMode},"copy","clip")
 obj.effect("リサイズ","拡大率", 100/second)
 Radius = radius_cross / second
-obj.pixelshader("CauchyCrossBlur","object",{"object"},{radius_cross, angle, biim, strength, angle_All, radCodd/100, radCrand/100, seed, radius_core, test, chroma/100, clossMode, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clamp")
+obj.pixelshader("CauchyCrossBlur","object",{"object"},{Radius, angle, biim, angle_All, radCodd/100, radCrand/100, seed, radius_core, test, chroma/100, clossMode, chromaGlowR/100, chromaGlowG/100, chromaGlowB/100},"copy","clamp")
     obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 1, 0, ch, cr, cg, cb},"copy","clip")
     obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 0, 1, ch, cr, cg, cb},"copy","clip")
 obj.effect("リサイズ","拡大率", 100*second)
