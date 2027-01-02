@@ -8,17 +8,17 @@
 --track@seed:シード値,0,100,0,0.01
 --group:効果
 --track@imageQuality:画質(取扱注意),1,5,1,1
---track@noiseSize:ノイズ粒サイズ,1,3;
---track@noiseValue:ノイズ,0,100,0,0.1;
---track@noiseSpeed:ノイズ速度,0,10,0,0.1;
+--track@noiseSize:ノイズ粒サイズ,1,3
+--track@noiseValue:ノイズ,0,100,0,0.1
+--track@noiseSpeed:ノイズ速度,0,10,0,0.1
 --track@aspect:縦長<->横長,-5,5,0,0.01
 --track@chroma:色にじみ,-10,10,5,0.01
 --group:色収差
---track@chromaGlowR:光色収差R,0,100,100,0.01;
---track@chromaGlowG:光色収差G,0,100,100,0.01;
---track@chromaGlowB:光色収差B,0,100,100,0.01;
+--track@chromaGlowR:光色収差R,0,100,100,0.01
+--track@chromaGlowG:光色収差G,0,100,100,0.01
+--track@chromaGlowB:光色収差B,0,100,100,0.01
 --select@pixelChromaMode:中央色収差モード, 青赤=0, 緑赤=1, 青緑=2
---track@pixelChroma:中央色収差,-50,50,0,0.01;
+--track@pixelChroma:中央色収差,-50,50,0,0.01
 --group:ブラー
 --track@radius:半径,0,200,30.0,0.1
 --track@quality:ブラー品質,4,7,5,1
@@ -263,7 +263,7 @@ uint hash_u(uint x){
     return x;
 }
 
-// i番目の線・整数シードsから [0,1) の乱数
+// i番目の線・整数シードsから (0,1) の乱数
 float rand01(uint i, int s){
     uint h = hash_u(i * 0x9E3779B9U ^ hash_u(asuint(s)));
     return (float)(h >> 8) * (1.0 / 16777216.0);
@@ -933,6 +933,7 @@ elseif mode == 1 then
     obj.effect("リサイズ","拡大率",h,"X",w/h*100.0, "ピクセル数でサイズ指定",1)
     obj.copybuffer("cache:BlurredColorAve","object") --cache:BlurredColorAve::加算画像の色の平均
     obj.load("framebuffer")
+    obj.effect("領域拡張","上",100,"下",100,"左",100,"右",100)
     obj.pixelshader("ToneMapping","object",{"object","cache:blurResult","cache:framebufferColorAve","cache:BlurredColorAve"},{glowStrength, middleGrey,MappingBlend/100, MappingBlend2/100, MappingMode, adapt/100, maxEV, evComp} ,"copy","clamp")
 end
 

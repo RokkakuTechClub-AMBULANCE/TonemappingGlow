@@ -10,11 +10,11 @@ AviUtl2用のグローシェーダーです　これ1つで従来のグロー処
 - After Effects プラグイン「Deep Glow」(Plugin Everything) のコンセプトを参考にした非公式・独立実装であり、同社とは無関係です。
 
 ## ダウンロード、インストール
-GitHub Releases から最新版の aviutl2_script_OpenGlow-r*.au2pkg.zip をダウンロードし、AviUtl2 のプレビュー画面へドラッグ＆ドロップしてください。
+GitHub Releases から最新版の ToneMappingGlow-v1.0.0.au2pkg.zip をダウンロードし、AviUtl2 のプレビュー画面へドラッグ＆ドロップしてください。
 
 インストール後、次の場所に追加されます。
 
-アニメーション効果 / フィルタ効果: 「光効果」カテゴリ → Open Glow
+アニメーション効果 / フィルタ効果: 「光効果」カテゴリ → トーンマッピンググロー
 フィルタオブジェクトとしても使用可能(画面全体にかける場合)
 手動で導入する場合
 OpenGlow.anm2 を C:\ProgramData\aviutl2\Script\(またはその直下のフォルダ)にコピーしてください。更新時はコピー後に AviUtl2 で「キャッシュを破棄」を実行すると再読み込みされます。
