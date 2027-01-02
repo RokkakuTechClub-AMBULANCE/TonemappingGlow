@@ -1,3 +1,5 @@
+<img width="206" height="206" alt="グローシェーダーサムネイル" src="https://github.com/user-attachments/assets/4a30f7ed-1361-4d21-90f0-3fdcebe4f159" />
+
 # トーンマッピンググロー
 AviUtl2用のグローシェーダーです　これ1つで従来のグロー処理からT光までできます
 
