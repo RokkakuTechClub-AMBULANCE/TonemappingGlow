@@ -769,15 +769,11 @@ local BlurforCrossRadius = radius_forC
 --縦横比用
 local Xsize = 100
 local Ysize = 100
-local Xresize = 100
-local Yresize = 100
 if aspect > 1 then
     Xsize = 100 / math.abs(aspect)
-    Xresize = 100 * math.abs(aspect)
 end
 if aspect < -1 then
     Ysize = 100 / math.abs(aspect)
-    Yresize = 100 * math.abs(aspect)
 end
 
 --画質管理用
@@ -787,8 +783,12 @@ first = 16/ImageQuality
 second = 8/ImageQuality
 third = 5/ImageQuality
 
+local BaseX, BaseY
+
 obj.effect("オフスクリーン描画")
 obj.effect("領域拡張","上",100,"下",100,"左",100,"右",100)  --ブラーが画面端で表示バグを起こすのを防止する処理
+BaseX = obj.w
+BaseY = obj.h
 if gammaCorrection > 0.5 then
     obj.pixelshader("gammaFilter","object",{"object"},{0},"copy","clip")
 end
@@ -845,7 +845,8 @@ for k, st in ipairs(stages) do
     obj.copybuffer("cache:blurAcc","object")
 end
 obj.effect("リサイズ","拡大率", 100*second)
-obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.effect("リサイズ","X",BaseX,"Y",BaseY,"ピクセル数でサイズ指定",1)
+--どうやらこれでは解消されないらしい
 obj.copybuffer("cache:blurred","object")
 
 
@@ -863,7 +864,7 @@ obj.pixelshader("CauchyCrossBlur","object",{"object"},{Radius, angle, biim, angl
     obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 1, 0, ch, cr, cg, cb},"copy","clip")
     obj.pixelshader("GaussBlur1D","object",{"object"},{BlurforCrossRadius, 0, 1, ch, cr, cg, cb},"copy","clip")
 obj.effect("リサイズ","拡大率", 100*second)
-obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.effect("リサイズ","X",BaseX,"Y",BaseY,"ピクセル数でサイズ指定",1)
 obj.copybuffer("cache:Crossblurred", "object") --cache:Crossblurred::クロスブラー後
 
 
@@ -897,7 +898,7 @@ elseif radius_corona > 16 then
 elseif radius_corona > 1 then
     obj.effect("リサイズ","拡大率",100*third)
 end
-obj.effect("リサイズ","X",Xresize,"Y",Yresize)
+obj.effect("リサイズ","X",BaseX,"Y",BaseY,"ピクセル数でサイズ指定",1)
 obj.copybuffer("cache:Coronablurred", "object") --cache:Coronablurred::コロナブラー後
 
 --クロスブラーとブラーとコロナブラーで合算する
